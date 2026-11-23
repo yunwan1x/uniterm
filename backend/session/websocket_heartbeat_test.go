@@ -62,12 +62,12 @@ func heartbeatProxyFixture(t *testing.T, protocol string) (*websocket.Conn, net.
 		addr, err = proxy.Start()
 		t.Cleanup(proxy.Stop)
 	case "vnc":
-		proxy := NewVNCProxy(listener.Addr().String())
+		proxy := NewVNCProxy(listener.Addr().String(), nil)
 		proxy.heartbeat = testHeartbeatOptions()
 		addr, err = proxy.Start()
 		t.Cleanup(proxy.Stop)
 	case "spice":
-		proxy := NewSPICEProxy(listener.Addr().String())
+		proxy := NewSPICEProxy(listener.Addr().String(), nil)
 		proxy.heartbeat = testHeartbeatOptions()
 		addr, err = proxy.Start()
 		t.Cleanup(proxy.Stop)
@@ -211,7 +211,7 @@ func TestAndroidFailedUpgradeReleasesViewerSlot(t *testing.T) {
 }
 
 func TestVNCProxyOwnsSocketUntilDisconnect(t *testing.T) {
-	proxy := NewVNCProxy(spiceProxyEchoServer(t))
+	proxy := NewVNCProxy(spiceProxyEchoServer(t), nil)
 	addr, err := proxy.Start()
 	if err != nil {
 		t.Fatal(err)
@@ -247,7 +247,7 @@ func TestVNCProxyOwnsSocketUntilDisconnect(t *testing.T) {
 
 func TestVNCProxyStopDuringUpgrade(t *testing.T) {
 	for range 10 {
-		proxy := NewVNCProxy("127.0.0.1:1")
+		proxy := NewVNCProxy("127.0.0.1:1", nil)
 		addr, err := proxy.Start()
 		if err != nil {
 			t.Fatal(err)
@@ -423,5 +423,49 @@ func TestAndroidRedroidHeartbeat(t *testing.T) {
 				t.Logf("Android without pong closed after %d protocol pings", pings.Load())
 			}
 		})
+	}
+}
+
+func TestVNCUsesConfiguredHTTPProxy(t *testing.T) {
+	const target = "desktop.invalid:5900"
+	requests := make(chan string, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Method + " " + r.Host
+		conn, rw, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = rw.WriteString("HTTP/1.1 200 Connection Established\r\n\r\n")
+		_ = rw.Flush()
+		// Wait for client traffic before sending the VNC banner.
+		if _, err := rw.ReadByte(); err == nil {
+			_, _ = conn.Write([]byte("RFB 003.008\n"))
+		}
+	}))
+	defer upstream.Close()
+	addr := upstream.Listener.Addr().(*net.TCPAddr)
+	proxy := NewVNCProxy(target, &SocksProxy{Kind: "http", Host: addr.IP.String(), Port: addr.Port})
+	url, err := proxy.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer proxy.Stop()
+	ws, _, err := websocket.DefaultDialer.Dial(url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.Close()
+	if err := ws.WriteMessage(websocket.BinaryMessage, []byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
+	_, banner, err := ws.ReadMessage()
+	if err != nil || string(banner) != "RFB 003.008\n" {
+		t.Fatalf("VNC proxy banner %q, error %v", banner, err)
+	}
+	if got := <-requests; got != "CONNECT "+target {
+		t.Fatalf("unexpected proxy request %q", got)
 	}
 }

@@ -102,6 +102,7 @@ func (s *fakeFTPServer) handle(conn net.Conn) {
 
 	reply("220 fake FTP server ready")
 
+	cwd := "/"
 	var dataLn net.Listener
 	scanner := bufio.NewScanner(conn)
 	for scanner.Scan() {
@@ -116,6 +117,9 @@ func (s *fakeFTPServer) handle(conn net.Conn) {
 			reply("230 User logged in")
 		case "FEAT":
 			reply("500 'FEAT': command not understood.")
+		case "CWD":
+			cwd = strings.Join(fields[1:], " ")
+			reply("250 Directory changed")
 		case "EPSV":
 			reply("500 'EPSV': command not understood.")
 		case "PASV":
@@ -141,7 +145,10 @@ func (s *fakeFTPServer) handle(conn net.Conn) {
 				reply("425 data connection failed")
 				continue
 			}
-			path := strings.Join(fields[1:], " ")
+			path := cwd
+			if len(fields) > 1 {
+				path = strings.Join(fields[1:], " ")
+			}
 			reply("150 Opening data connection for %s", path)
 
 			// Unix ls -l lines; parseListLine needs the 10-char mode field.

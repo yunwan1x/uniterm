@@ -15,10 +15,12 @@ import (
 )
 
 // VNCProxy bridges WebSocket (frontend noVNC) to TCP (VNC server).
-// One instance per VNC session, bound to a random local port.
+// One instance per VNC session, bound to a random local port. When upstream
+// is set the server-side dial goes through the configured SOCKS5/HTTP proxy.
 type VNCProxy struct {
 	listener net.Listener
 	target   string
+	upstream *SocksProxy
 	// authToken scopes the proxy's path in server mode; also the registry
 	// key for the /api/web dispatch.
 	authToken string
@@ -32,9 +34,9 @@ type VNCProxy struct {
 	tcpConn   net.Conn
 }
 
-func NewVNCProxy(target string) *VNCProxy {
+func NewVNCProxy(target string, upstream *SocksProxy) *VNCProxy {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &VNCProxy{target: target, ctx: ctx, cancel: cancel}
+	return &VNCProxy{target: target, upstream: upstream, ctx: ctx, cancel: cancel}
 }
 
 // Start begins listening on a random local port and returns the WebSocket URL.
@@ -111,8 +113,9 @@ func (p *VNCProxy) handleWebSocket(ws *websocket.Conn) {
 	}()
 	log.Writef("[VNCProxy] WebSocket client connected")
 
-	dialer := net.Dialer{Timeout: 5 * time.Second}
-	tcp, err := dialer.DialContext(p.ctx, "tcp", p.target)
+	dialCtx, cancel := context.WithTimeout(p.ctx, 5*time.Second)
+	tcp, err := dialFirstHopContext(dialCtx, p.target, p.upstream)
+	cancel()
 	if err != nil {
 		log.Writef("[VNCProxy] TCP dial to %s failed: %v", p.target, err)
 		return

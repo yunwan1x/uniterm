@@ -133,7 +133,7 @@ index 289354a8..0688c1fa 100644
  ironrdp-dvc = { path = "../ironrdp-dvc", version = "0.10", optional = true } # public
  ironrdp-rdpear = { path = "../ironrdp-rdpear", version = "0.1", optional = true }
 diff --git a/crates/ironrdp-connector/src/connection.rs b/crates/ironrdp-connector/src/connection.rs
-index b61f8b14..6904b182 100644
+index b61f8b14..0e1a0c57 100644
 --- a/crates/ironrdp-connector/src/connection.rs
 +++ b/crates/ironrdp-connector/src/connection.rs
 @@ -2,15 +2,21 @@ use core::any::TypeId;
@@ -294,7 +294,7 @@ index b61f8b14..6904b182 100644
              }
              // [MS-RDPBCGR] 1.3.1.1 places multitransport bootstrapping after licensing, so
              // an Initiate Multitransport Request outside it is off-sequence. It is not
-@@ -1487,25 +1548,34 @@ impl Sequence for ClientConnector {
+@@ -1487,25 +1548,40 @@ impl Sequence for ClientConnector {
          received_at: Option<MonotonicInstant>,
          output: &mut WriteBuf,
      ) -> ConnectorResult<Written> {
@@ -313,16 +313,24 @@ index b61f8b14..6904b182 100644
 -        let io_channel_phase_user_channel_id = match &self.state {
 -            ClientConnectorState::ConnectTimeAutoDetection { user_channel_id, .. }
 -            | ClientConnectorState::LicensingExchange { user_channel_id, .. } => Some(*user_channel_id),
-+        let io_channel_phase_ids = match &self.state {
-+            ClientConnectorState::ConnectTimeAutoDetection { io_channel_id, user_channel_id }
-+            | ClientConnectorState::LicensingExchange { io_channel_id, user_channel_id, .. } => {
-+                Some((*io_channel_id, *user_channel_id))
-+            }
-             ClientConnectorState::CapabilitiesExchange { connection_activation }
-             | ClientConnectorState::ConnectionFinalization { connection_activation } => {
+-            ClientConnectorState::CapabilitiesExchange { connection_activation }
+-            | ClientConnectorState::ConnectionFinalization { connection_activation } => {
 -                Some(connection_activation.user_channel_id())
-+                Some((connection_activation.io_channel_id(), connection_activation.user_channel_id()))
++        let io_channel_phase_ids = match &self.state {
++            ClientConnectorState::ConnectTimeAutoDetection {
++                io_channel_id,
++                user_channel_id,
              }
++            | ClientConnectorState::LicensingExchange {
++                io_channel_id,
++                user_channel_id,
++                ..
++            } => Some((*io_channel_id, *user_channel_id)),
++            ClientConnectorState::CapabilitiesExchange { connection_activation }
++            | ClientConnectorState::ConnectionFinalization { connection_activation } => Some((
++                connection_activation.io_channel_id(),
++                connection_activation.user_channel_id(),
++            )),
              _ => None,
          };
  
@@ -335,7 +343,7 @@ index b61f8b14..6904b182 100644
          }
  
          let (written, next_state) = match mem::take(&mut self.state) {
-@@ -1683,6 +1753,11 @@ impl Sequence for ClientConnector {
+@@ -1683,6 +1759,11 @@ impl Sequence for ClientConnector {
                      return Err(general_err!("can't satisfy server security settings"));
                  }
  
@@ -347,7 +355,7 @@ index b61f8b14..6904b182 100644
                  self.message_channel_id = server_gcc_blocks
                      .message_channel
                      .as_ref()
-@@ -1764,13 +1839,70 @@ impl Sequence for ClientConnector {
+@@ -1764,13 +1845,70 @@ impl Sequence for ClientConnector {
              //==============================//
  
              //== Secure Settings Exchange ==//
@@ -419,7 +427,7 @@ index b61f8b14..6904b182 100644
                  let client_info = create_client_info_pdu(
                      &self.config,
                      &self.client_addr,
-@@ -1782,10 +1914,22 @@ impl Sequence for ClientConnector {
+@@ -1782,10 +1920,22 @@ impl Sequence for ClientConnector {
  
                  debug!(message = ?client_info, "Send");
  
@@ -444,7 +452,7 @@ index b61f8b14..6904b182 100644
                      ClientConnectorState::ConnectTimeAutoDetection {
                          io_channel_id,
                          user_channel_id,
-@@ -1805,7 +1949,7 @@ impl Sequence for ClientConnector {
+@@ -1805,7 +1955,7 @@ impl Sequence for ClientConnector {
                  // what does is the first licensing PDU on the I/O channel, and it ends
                  // the phase. Without a message channel nothing is read and we go
                  // straight to licensing, as before.
@@ -453,28 +461,26 @@ index b61f8b14..6904b182 100644
                      io_channel_id,
                      self.config.credentials.username().unwrap_or("").to_owned(),
                      self.config.domain.clone(),
-@@ -1815,6 +1959,11 @@ impl Sequence for ClientConnector {
+@@ -1815,6 +1965,8 @@ impl Sequence for ClientConnector {
                          .clone()
                          .unwrap_or_else(|| Arc::new(NoopLicenseCache)),
                  );
 +                license_exchange.security = self.security.clone();
-+                license_exchange.server_cert = self
-+                    .server_security
-+                    .as_ref()
-+                    .map(|s| s.server_cert.clone());
++                license_exchange.server_cert = self.server_security.as_ref().map(|s| s.server_cert.clone());
                  // If a PDU was read (message channel present) it is the first
                  // licensing PDU; advance the licensing sequence with it now,
                  // through the same helper the LicensingExchange state uses, so
-@@ -1895,7 +2044,7 @@ impl Sequence for ClientConnector {
+@@ -1895,7 +2047,8 @@ impl Sequence for ClientConnector {
                      // `step_message_channel_pdu`. Only multitransport requests count
                      // towards the cap.
                      if !security_header_contains(ctx.user_data, rdp::headers::BasicSecurityHeaderFlags::TRANSPORT_REQ) {
 -                        let written = self.step_message_channel_pdu(ctx, received_at, user_channel_id, output)?;
-+                        let written = self.step_message_channel_pdu(ctx, received_at, io_channel_id, user_channel_id, output)?;
++                        let written =
++                            self.step_message_channel_pdu(ctx, received_at, io_channel_id, user_channel_id, output)?;
  
                          self.state = ClientConnectorState::MultitransportBootstrapping {
                              io_channel_id,
-@@ -1947,7 +2096,8 @@ impl Sequence for ClientConnector {
+@@ -1947,7 +2100,8 @@ impl Sequence for ClientConnector {
                      // exchange with the PDU intact.
                      let mut connection_activation =
                          ConnectionActivationSequence::new(self.config.clone(), io_channel_id, user_channel_id);
@@ -484,7 +490,7 @@ index b61f8b14..6904b182 100644
  
                      (
                          written,
-@@ -1987,7 +2137,7 @@ impl Sequence for ClientConnector {
+@@ -1987,7 +2141,7 @@ impl Sequence for ClientConnector {
              ClientConnectorState::CapabilitiesExchange {
                  mut connection_activation,
              } => {
@@ -493,7 +499,7 @@ index b61f8b14..6904b182 100644
                  match connection_activation.connection_activation_state() {
                      ConnectionActivationState::ConnectionFinalization { .. } => (
                          written,
-@@ -2014,7 +2164,7 @@ impl Sequence for ClientConnector {
+@@ -2014,7 +2168,7 @@ impl Sequence for ClientConnector {
              ClientConnectorState::ConnectionFinalization {
                  mut connection_activation,
              } => {
@@ -502,7 +508,7 @@ index b61f8b14..6904b182 100644
  
                  let next_state = if !connection_activation.connection_activation_state().is_terminal() {
                      ClientConnectorState::ConnectionFinalization { connection_activation }
-@@ -2061,6 +2211,7 @@ impl Sequence for ClientConnector {
+@@ -2061,6 +2215,7 @@ impl Sequence for ClientConnector {
                                      )
                                      .with_multitransport_soft_sync(self.soft_sync_negotiated()),
                                      compression_type: self.config.compression_type,
@@ -510,7 +516,7 @@ index b61f8b14..6904b182 100644
                                  },
                              }
                          }
-@@ -2102,6 +2253,239 @@ pub fn encode_send_data_request<T: Encode>(
+@@ -2102,6 +2257,247 @@ pub fn encode_send_data_request<T: Encode>(
      Ok(written)
  }
  
@@ -671,6 +677,14 @@ index b61f8b14..6904b182 100644
 +                        | ClientConnectorState::ConnectTimeAutoDetection { .. }
 +                );
 +                let is_message_channel = self.message_channel_id == Some(data.channel_id);
++                if flags & SEC_LICENSE_PKT != 0 && !is_message_channel {
++                    // A license PDU outside (or inside) the licensing exchange
++                    // keeps its embedded header either way: the LicensePdu
++                    // decoder consumes it during the exchange, and the
++                    // activation sequence skips late arrivals (session
++                    // management traffic, e.g. after a takeover).
++                    return Ok(Cow::Borrowed(input));
++                }
 +                if is_license_phase && !is_message_channel {
 +                    return Ok(Cow::Borrowed(input));
 +                }
@@ -750,7 +764,7 @@ index b61f8b14..6904b182 100644
  #[expect(single_use_lifetimes)] // anonymous lifetimes in `impl Trait` are unstable
  fn create_gcc_blocks<'a>(
      config: &Config,
-@@ -2219,7 +2603,13 @@ fn create_gcc_blocks<'a>(
+@@ -2219,7 +2615,13 @@ fn create_gcc_blocks<'a>(
              },
          },
          security: ClientSecurityData {
@@ -766,7 +780,7 @@ index b61f8b14..6904b182 100644
          },
          network: if channels.is_empty() {
 diff --git a/crates/ironrdp-connector/src/connection_activation.rs b/crates/ironrdp-connector/src/connection_activation.rs
-index d4981c82..5e51c914 100644
+index d4981c82..13b27eeb 100644
 --- a/crates/ironrdp-connector/src/connection_activation.rs
 +++ b/crates/ironrdp-connector/src/connection_activation.rs
 @@ -1,3 +1,4 @@
@@ -774,7 +788,12 @@ index d4981c82..5e51c914 100644
  use core::mem;
  
  use ironrdp_pdu::rdp;
-@@ -9,7 +10,7 @@ use tracing::{debug, info, warn};
+@@ -5,11 +6,12 @@ use ironrdp_pdu::rdp::capability_sets::{
+     CapabilitySet, InputFlags, Rail, RailSupportLevel, WindowList, WindowSupportLevel,
+ };
+ use ironrdp_pdu::rdp::server_redirection::ServerRedirectionPdu;
++use ironrdp_rdpsec::SEC_LICENSE_PKT;
+ use tracing::{debug, info, warn};
  
  use crate::{
      Config, ConnectionFinalizationSequence, ConnectorError, ConnectorErrorExt as _, ConnectorResult, DesktopSize,
@@ -783,56 +802,83 @@ index d4981c82..5e51c914 100644
  };
  
  /// Represents the Capability Exchange and Connection Finalization phases
-@@ -175,8 +176,50 @@ impl Sequence for ConnectionActivationSequence {
+@@ -162,6 +164,27 @@ impl Sequence for ConnectionActivationSequence {
+             return Ok(Written::Nothing);
+         }
  
++        // A late Server License PDU (session management traffic, observed when
++        // a Windows server reattaches a taken-over session) carries its own
++        // BasicSecurityHeader with the LICENSE_PKT flag instead of a Share
++        // Control header. Licensing already ran during the connection sequence
++        // and late license PDUs expect no client response: skip it and keep
++        // waiting for the PDU this phase actually needs.
++        if matches!(
++            self.state,
++            ConnectionActivationState::CapabilitiesExchange | ConnectionActivationState::ConnectionFinalization { .. }
++        ) && let Ok(data) = ironrdp_pdu::mcs::decode_send_data_indication(input)
++            && data.user_data.len() >= 4
++            && u16::from_le_bytes([data.user_data[0], data.user_data[1]]) & SEC_LICENSE_PKT != 0
++            && u16::from_le_bytes([data.user_data[2], data.user_data[3]]) == 0
++        {
++            debug!(
++                len = data.user_data.len(),
++                "Ignoring a late Server License PDU outside the licensing exchange"
++            );
++            return Ok(Written::Nothing);
++        }
++
+         let (written, next_state) = match mem::take(&mut self.state) {
+             ConnectionActivationState::Consumed
+             | ConnectionActivationState::Finalized { .. }
+@@ -176,7 +199,50 @@ impl Sequence for ConnectionActivationSequence {
                  let send_data_indication_ctx =
                      ironrdp_pdu::mcs::decode_send_data_indication(input).map_err(ConnectorError::decode)?;
--                let share_control_ctx =
+                 let share_control_ctx =
 -                    rdp::headers::decode_share_control(send_data_indication_ctx).map_err(ConnectorError::decode)?;
-+                let share_control_ctx = rdp::headers::decode_share_control(send_data_indication_ctx).map_err(|error| {
-+                    // Surface the offending bytes in the error itself: the WASM
-+                    // client's tracing does not reach the desktop log, so a failed
-+                    // slow-path decode here is otherwise unattributable.
-+                    #[derive(Debug)]
-+                    struct ShareControlDecodeDiagnostics {
-+                        user_data_len: usize,
-+                        head_hex: String,
-+                        source: ironrdp_core::DecodeError,
-+                    }
-+
-+                    impl fmt::Display for ShareControlDecodeDiagnostics {
-+                        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-+                            write!(
-+                                f,
-+                                "Share Control PDU decode failed ({} bytes, head: {})",
-+                                self.user_data_len, self.head_hex
-+                            )
++                    rdp::headers::decode_share_control(send_data_indication_ctx).map_err(|error| {
++                        // Surface the offending bytes in the error itself: the WASM
++                        // client's tracing does not reach the desktop log, so a failed
++                        // slow-path decode here is otherwise unattributable.
++                        #[derive(Debug)]
++                        struct ShareControlDecodeDiagnostics {
++                            user_data_len: usize,
++                            head_hex: String,
++                            source: ironrdp_core::DecodeError,
 +                        }
-+                    }
 +
-+                    impl core::error::Error for ShareControlDecodeDiagnostics {
-+                        fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
-+                            Some(&self.source)
++                        impl fmt::Display for ShareControlDecodeDiagnostics {
++                            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++                                write!(
++                                    f,
++                                    "Share Control PDU decode failed ({} bytes, head: {})",
++                                    self.user_data_len, self.head_hex
++                                )
++                            }
 +                        }
-+                    }
 +
-+                    let user_data = send_data_indication_ctx.user_data;
-+                    let head_hex = user_data
-+                        .iter()
-+                        .take(96)
-+                        .map(|byte| format!("{byte:02X}"))
-+                        .collect::<Vec<_>>()
-+                        .join(" ");
-+
-+                    custom_err!(
-+                        "CapabilitiesExchange",
-+                        ShareControlDecodeDiagnostics {
-+                            user_data_len: user_data.len(),
-+                            head_hex,
-+                            source: error,
++                        impl core::error::Error for ShareControlDecodeDiagnostics {
++                            fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
++                                Some(&self.source)
++                            }
 +                        }
-+                    )
-+                })?;
++
++                        let user_data = send_data_indication_ctx.user_data;
++                        let head_hex = user_data
++                            .iter()
++                            .take(96)
++                            .map(|byte| format!("{byte:02X}"))
++                            .collect::<Vec<_>>()
++                            .join(" ");
++
++                        custom_err!(
++                            "CapabilitiesExchange",
++                            ShareControlDecodeDiagnostics {
++                                user_data_len: user_data.len(),
++                                head_hex,
++                                source: error,
++                            }
++                        )
++                    })?;
  
                  debug!(message = ?share_control_ctx.pdu, "Received");
  
@@ -1672,10 +1718,10 @@ index 00000000..353ca4dd
 +digest = "0.10"
 diff --git a/crates/ironrdp-rdpsec/src/lib.rs b/crates/ironrdp-rdpsec/src/lib.rs
 new file mode 100644
-index 00000000..679b6bb5
+index 00000000..5cbd8bec
 --- /dev/null
 +++ b/crates/ironrdp-rdpsec/src/lib.rs
-@@ -0,0 +1,678 @@
+@@ -0,0 +1,927 @@
 +//! Standard RDP Security (PROTOCOL_RDP, MS-RDPBCGR 5.3) crypto engine.
 +//!
 +//! Verified bit-for-bit against FreeRDP `security.c` and against live
@@ -2076,40 +2122,72 @@ index 00000000..679b6bb5
 +    const CERT_CHAIN_VERSION_X509: u32 = 2;
 +
 +    if server_cert.len() < 4 {
-+        return Err(SecurityError::CertTruncated);
++        return Err(SecurityError::CertTruncated(format!(
++            "blob is {} bytes, too short for the dwVersion field",
++            server_cert.len()
++        )));
 +    }
-+    let version = u32::from_le_bytes(server_cert[..4].try_into().unwrap()) & CERT_CHAIN_VERSION_MASK;
++    let raw_version = u32::from_le_bytes(server_cert[..4].try_into().unwrap());
++    let version = raw_version & CERT_CHAIN_VERSION_MASK;
 +    match version {
 +        CERT_CHAIN_VERSION_PROPRIETARY => encrypt_with_proprietary_key(server_cert, secret),
 +        CERT_CHAIN_VERSION_X509 => encrypt_with_x509_chain_key(server_cert, secret),
-+        _ => Err(SecurityError::CertNoPublicKey),
++        _ => Err(SecurityError::CertNoPublicKey(format!(
++            "unsupported certificate format version 0x{raw_version:08X}; {}",
++            cert_blob_head(server_cert)
++        ))),
 +    }
++}
++
++/// One-line diagnostic head for the certificate blob: size plus the first 32
++/// bytes in hex. Appended to every parse failure so a failing Security
++/// Exchange can be attributed from the desktop log alone (the WASM client's
++/// tracing does not reach it).
++fn cert_blob_head(blob: &[u8]) -> String {
++    let head: Vec<String> = blob.iter().take(32).map(|byte| format!("{byte:02X}")).collect();
++    format!("blob {}B head {}", blob.len(), head.join(" "))
 +}
 +
 +fn encrypt_with_proprietary_key(server_cert: &[u8], secret: &[u8]) -> Result<Vec<u8>, SecurityError> {
 +    const RSA1_MAGIC: &[u8; 4] = b"RSA1";
++    let head = cert_blob_head(server_cert);
 +    let pos = server_cert
 +        .windows(4)
 +        .position(|w| w == RSA1_MAGIC)
-+        .ok_or(SecurityError::CertNoPublicKey)?;
++        .ok_or_else(|| {
++            SecurityError::CertNoPublicKey(format!("no RSA1 key blob found (dwVersion 1); {head}"))
++        })?;
 +    let key_len = u32::from_le_bytes(
 +        server_cert
 +            .get(pos + 4..pos + 8)
-+            .ok_or(SecurityError::CertTruncated)?
++            .ok_or_else(|| {
++                SecurityError::CertTruncated(format!("RSA1 keyLen overruns the blob at offset {}; {head}", pos + 4))
++            })?
 +            .try_into()
 +            .unwrap(),
 +    ) as usize;
 +    let pub_exp = u32::from_le_bytes(
 +        server_cert
 +            .get(pos + 16..pos + 20)
-+            .ok_or(SecurityError::CertTruncated)?
++            .ok_or_else(|| {
++                SecurityError::CertTruncated(format!(
++                    "RSA1 public exponent overruns the blob at offset {}; {head}",
++                    pos + 16
++                ))
++            })?
 +            .try_into()
 +            .unwrap(),
 +    );
 +    let mod_len = key_len - 8;
 +    let modulus = server_cert
 +        .get(pos + 20..pos + 20 + mod_len)
-+        .ok_or(SecurityError::CertTruncated)?;
++        .ok_or_else(|| {
++            SecurityError::CertTruncated(format!(
++                "RSA1 modulus ({} bytes) overruns the blob at offset {}; {head}",
++                mod_len,
++                pos + 20
++            ))
++        })?;
 +
 +    let m = num_bigint::BigUint::from_bytes_le(modulus);
 +    let e = num_bigint::BigUint::from(pub_exp);
@@ -2130,33 +2208,99 @@ index 00000000..679b6bb5
 +///
 +/// [MS-RDPELE]: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/bf2cc9cc-2b01-442e-a288-6ddfa3b80d59
 +fn encrypt_with_x509_chain_key(server_cert: &[u8], secret: &[u8]) -> Result<Vec<u8>, SecurityError> {
-+    let mut remaining = server_cert.get(4..).ok_or(SecurityError::CertTruncated)?;
-+    let count = remaining.get(..4).ok_or(SecurityError::CertTruncated)?;
-+    let count = u32::from_le_bytes(count.try_into().unwrap());
-+    if !(2..=200).contains(&count) {
-+        return Err(SecurityError::CertTruncated);
++    const CHAIN_HEADER_SIZE: usize = 8; // dwVersion + numCertBlobs
++    const CERT_LENGTH_FIELD_SIZE: usize = 4;
++    let head = cert_blob_head(server_cert);
++
++    // [MS-RDPBCGR 2.2.1.4.3.1.1.2] X.509 Certificate Chain: numCertBlobs
++    // followed by numCertBlobs × (certLen + certData) laid out back to back —
++    // no inter-certificate padding (FreeRDP's certificate_read_server_x509_
++    // certificate_chain walks them the same way). The last certificate is the
++    // Terminal Server certificate whose key encrypts the client random.
++    if server_cert.len() < CHAIN_HEADER_SIZE {
++        return Err(SecurityError::CertTruncated(format!(
++            "blob is {} bytes, too short for dwVersion + numCertBlobs; {head}",
++            server_cert.len()
++        )));
 +    }
-+    remaining = &remaining[4..];
-+    let mut leaf = &[][..];
-+    for _ in 0..count {
-+        let length = remaining.get(..4).ok_or(SecurityError::CertTruncated)?;
-+        let length = u32::from_le_bytes(length.try_into().unwrap()) as usize;
-+        remaining = &remaining[4..];
-+        leaf = remaining.get(..length).ok_or(SecurityError::CertTruncated)?;
-+        remaining = &remaining[length..];
-+    }
-+    let padding_length = 8 + 4 * count as usize;
-+    if remaining.len() != padding_length {
-+        return Err(SecurityError::CertTruncated);
++    let cert_count = u32::from_le_bytes(server_cert[4..8].try_into().unwrap()) as usize;
++    if cert_count == 0 {
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "X.509 chain carries zero certificates; {head}"
++        )));
 +    }
 +
++    if !(2..=200).contains(&cert_count) {
++        return Err(SecurityError::CertTruncated(format!("invalid certificate count {cert_count}")));
++    }
++    let mut offset = CHAIN_HEADER_SIZE;
++    let mut chain_lengths = Vec::with_capacity(cert_count);
++    let mut leaf: &[u8] = &[];
++    let mut leaf_offset = 0usize;
++    for index in 0..cert_count {
++        let cert_len = u32::from_le_bytes(
++            server_cert
++                .get(offset..offset + CERT_LENGTH_FIELD_SIZE)
++                .ok_or_else(|| {
++                    SecurityError::CertTruncated(format!(
++                        "certificate #{} of {} has no room for its length field at offset {} ({}-byte blob); {}",
++                        index + 1,
++                        cert_count,
++                        offset,
++                        server_cert.len(),
++                        head
++                    ))
++                })?
++                .try_into()
++                .unwrap(),
++        ) as usize;
++        offset += CERT_LENGTH_FIELD_SIZE;
++        let cert = server_cert
++            .get(offset..offset + cert_len)
++            .ok_or_else(|| {
++                SecurityError::CertTruncated(format!(
++                    "certificate #{} of {} ({} bytes at offset {}) overruns the {}-byte blob; {}",
++                    index + 1,
++                    cert_count,
++                    cert_len,
++                    offset,
++                    server_cert.len(),
++                    head
++                ))
++            })?;
++        offset += cert_len;
++        chain_lengths.push(cert_len);
++        leaf = cert;
++        leaf_offset = offset - cert_len;
++    }
++
++    if server_cert.len() - offset != 8 + 4 * cert_count {
++        return Err(SecurityError::CertTruncated("invalid certificate chain padding".into()));
++    }
 +    use x509_cert::der::Decode as _;
-+    let certificate = x509_cert::Certificate::from_der(leaf)
-+        .map_err(|_| SecurityError::CertNoPublicKey)?;
++    let certificate = x509_cert::Certificate::from_der(leaf).map_err(|error| {
++        SecurityError::CertNoPublicKey(format!(
++            "leaf X.509 certificate ({} bytes at offset {}) failed to parse: {error}; chain lengths {chain_lengths:?}; {head}",
++            leaf.len(),
++            leaf_offset
++        ))
++    })?;
 +    let spki = certificate.tbs_certificate().subject_public_key_info();
-+    // as_bytes() has already removed the DER BIT STRING's unused-bit count.
-+    let rsa_der = spki.subject_public_key.as_bytes().ok_or(SecurityError::CertNoPublicKey)?;
-+    let (modulus, exponent) = parse_rsa_public_key(rsa_der)?;
++
++    // The subjectPublicKeyInfo BIT STRING wraps an RSAPublicKey DER SEQUENCE
++    // (`SEQUENCE { INTEGER modulus, INTEGER publicExponent }`). der's
++    // `as_bytes` returns None while unused bits are present and excludes the
++    // unused-bits octet otherwise — the RSAPublicKey follows immediately.
++    let rsa_der = spki
++        .subject_public_key
++        .as_bytes()
++        .ok_or_else(|| {
++            SecurityError::CertNoPublicKey(format!(
++                "leaf certificate SPKI BIT STRING carries unused bits; chain lengths {chain_lengths:?}; {head}"
++            ))
++        })?;
++    let (modulus, exponent) = parse_rsa_public_key(rsa_der, &head)
++        .map_err(|error| SecurityError::CertNoPublicKey(format!("{error}; {head}")))?;
 +
 +    let m = num_bigint::BigUint::from_bytes_be(modulus);
 +    let e = num_bigint::BigUint::from_bytes_be(exponent);
@@ -2171,57 +2315,97 @@ index 00000000..679b6bb5
 +
 +/// Reads one DER TLV at `offset`, returning `(tag, value)` and advancing
 +/// `offset` past the whole element.
-+fn read_der_tlv<'a>(data: &'a [u8], offset: &mut usize) -> Result<(u8, &'a [u8]), SecurityError> {
-+    let tag = *data.get(*offset).ok_or(SecurityError::CertTruncated)?;
++fn read_der_tlv<'a>(
++    data: &'a [u8],
++    offset: &mut usize,
++    what: &'static str,
++    context: &str,
++) -> Result<(u8, &'a [u8]), SecurityError> {
++    let len = data.len();
++    let tag = *data.get(*offset).ok_or_else(|| {
++        SecurityError::CertTruncated(format!(
++            "expected the {what} at offset {offset} but the {}-byte buffer ended; {context}",
++            len
++        ))
++    })?;
 +    *offset += 1;
-+    let length_byte = *data.get(*offset).ok_or(SecurityError::CertTruncated)?;
++    let length_byte = *data.get(*offset).ok_or_else(|| {
++        SecurityError::CertTruncated(format!(
++            "expected the {what} length byte at offset {offset} but the {}-byte buffer ended; {context}",
++            len
++        ))
++    })?;
 +    *offset += 1;
 +    let length = if length_byte & 0x80 == 0 {
 +        length_byte as usize
 +    } else {
 +        let count = (length_byte & 0x7f) as usize;
 +        if count == 0 || count > 4 {
-+            return Err(SecurityError::CertTruncated);
++            return Err(SecurityError::CertTruncated(format!(
++                "unsupported DER length form ({} length bytes) for the {what} at offset {}; {context}",
++                count,
++                *offset - 1
++            )));
 +        }
 +        let mut length = 0usize;
 +        for _ in 0..count {
-+            length = (length << 8) | *data.get(*offset).ok_or(SecurityError::CertTruncated)? as usize;
++            length = (length << 8) | *data.get(*offset).ok_or(SecurityError::CertTruncated(format!(
++                "DER length bytes for the {what} overrun the {}-byte buffer at offset {}; {context}",
++                len, offset
++            )))? as usize;
 +            *offset += 1;
 +        }
 +        length
 +    };
-+    let value = data.get(*offset..*offset + length).ok_or(SecurityError::CertTruncated)?;
++    let value = data.get(*offset..*offset + length).ok_or_else(|| {
++        SecurityError::CertTruncated(format!(
++            "the {what} ({length} bytes at offset {}) overruns the {}-byte buffer; {context}",
++            offset, len
++        ))
++    })?;
 +    *offset += length;
 +    Ok((tag, value))
 +}
 +
 +/// Extracts `(modulus, exponent)` from an `RSAPublicKey` DER SEQUENCE
 +/// (`SEQUENCE { INTEGER modulus, INTEGER publicExponent }`).
-+fn parse_rsa_public_key(der: &[u8]) -> Result<(&[u8], &[u8]), SecurityError> {
++fn parse_rsa_public_key<'a>(der: &'a [u8], context: &str) -> Result<(&'a [u8], &'a [u8]), SecurityError> {
 +    let mut offset = 0;
-+    let (tag, sequence) = read_der_tlv(der, &mut offset)?;
++    let (tag, sequence) = read_der_tlv(der, &mut offset, "RSAPublicKey SEQUENCE", context)?;
 +    if tag != 0x30 {
-+        return Err(SecurityError::CertNoPublicKey);
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "expected the RSAPublicKey SEQUENCE but found tag 0x{tag:02X}; {context}"
++        )));
 +    }
 +
 +    let mut offset = 0;
-+    let (tag, modulus) = read_der_tlv(sequence, &mut offset)?;
++    let (tag, modulus) = read_der_tlv(sequence, &mut offset, "modulus INTEGER", context)?;
 +    if tag != 0x02 {
-+        return Err(SecurityError::CertNoPublicKey);
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "expected the modulus INTEGER but found tag 0x{tag:02X}; {context}"
++        )));
 +    }
-+    // A positive INTEGER may carry a leading zero byte for the sign bit.
++    // A positive INTEGER may carry a leading zero byte for the sign bit
++    // (FreeRDP skips all leading zeros for the same reason).
 +    let modulus = modulus.strip_prefix(&[0u8]).unwrap_or(modulus);
 +    if modulus.is_empty() {
-+        return Err(SecurityError::CertNoPublicKey);
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "the modulus INTEGER is empty; {context}"
++        )));
 +    }
 +
-+    let (tag, exponent) = read_der_tlv(sequence, &mut offset)?;
++    let (tag, exponent) = read_der_tlv(sequence, &mut offset, "public exponent INTEGER", context)?;
 +    if tag != 0x02 {
-+        return Err(SecurityError::CertNoPublicKey);
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "expected the public exponent INTEGER but found tag 0x{tag:02X}; {context}"
++        )));
 +    }
 +    let exponent = exponent.strip_prefix(&[0u8]).unwrap_or(exponent);
 +    if exponent.is_empty() || exponent.len() > 4 {
-+        return Err(SecurityError::CertNoPublicKey);
++        return Err(SecurityError::CertNoPublicKey(format!(
++            "the public exponent INTEGER is {} bytes, expected 1-4; {context}",
++            exponent.len()
++        )));
 +    }
 +
 +    Ok((modulus, exponent))
@@ -2230,16 +2414,23 @@ index 00000000..679b6bb5
 +/// Errors.
 +#[derive(Debug)]
 +pub enum SecurityError {
-+    CertNoPublicKey,
-+    CertTruncated,
++    /// No RSA public key could be recovered from the server certificate blob.
++    /// The payload carries the blob size, format version and parse position so
++    /// the failure can be attributed from the desktop log alone.
++    CertNoPublicKey(String),
++    /// A structure overran the certificate blob. The payload carries the blob
++    /// size, the failing offset and a hex head of the blob.
++    CertTruncated(String),
 +    RandomTooShort,
 +}
 +
 +impl core::fmt::Display for SecurityError {
 +    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
 +        match self {
-+            SecurityError::CertNoPublicKey => write!(f, "server certificate carries no RSA public key"),
-+            SecurityError::CertTruncated => write!(f, "server certificate truncated"),
++            SecurityError::CertNoPublicKey(message) => {
++                write!(f, "server certificate carries no RSA public key ({message})")
++            }
++            SecurityError::CertTruncated(message) => write!(f, "server certificate truncated ({message})"),
 +            SecurityError::RandomTooShort => write!(f, "client random shorter than modulus"),
 +        }
 +    }
@@ -2354,6 +2545,110 @@ index 00000000..679b6bb5
 +        }
 +    }
 +}
++
++#[cfg(test)]
++mod x509_tests {
++    use super::*;
++
++    /// Fixed RSA-2048 key material generated with OpenSSL for the tests: the
++    /// X.509 certificate DER, the modulus (big-endian, no DER sign byte) and the
++    /// private exponent used to recover the secret on the other side.
++    const TEST_CERT_DER_HEX: &str = "3082030d308201f5a00302010202144f78e76f54a92e91ad7d9e0515719eb7ac6ac174300d06092a864886f70d01010b050030163114301206035504030c0b7264707365632d74657374301e170d3236313131393031343132395a170d3336313131363031343132395a30163114301206035504030c0b7264707365632d7465737430820122300d06092a864886f70d01010105000382010f003082010a0282010100b533e82804e1f7cf9a5bdb827e3deaaf178cbcc927b54d2288c580602f13966e5a03645c040b2d0efc3bed37e3a1b488de7a0d7105ae28975641f2e563f9a646de7af9c1b0f88c097d6f540889d1670eacef0a668d02971e446f35ca930fe11063f965bab49b852cfc922e83de403442e925093195aac0d6fbcf1879bfcd6082d265b50c8dc1d2e7d0694638a92fd98fb722e45d8a0964b16226ed1e87778e58285583f5fd89033e434741f847325558502c1f67f3e02371847903264d5345b458b27a7ab97e35427e2a5d0276bb1707c5e53709ec562aa3b8f65ab384ce4e56ee0b82a3e36570c8e38c372f23e19a6c86dd8270758768e1e7a9e9bd233a36230203010001a3533051301d0603551d0e041604140e84db0b172bc9cdfe3cf1b6018971509c98c752301f0603551d230418301680140e84db0b172bc9cdfe3cf1b6018971509c98c752300f0603551d130101ff040530030101ff300d06092a864886f70d01010b05000382010100626881f49af3ff317ad6c6f255433c6a7c40685dad536f357a14a07b6693eefcfc8ae8a873d76b5148ffdd97e9788211303a308002454642ed0ae14a3ff3ff3c2449e20f320846253b29a76b80d9fc575dab257dc476a5a54490ade8979a71cc719149e8549248f0fc4a2dd445b223c90c60fa458f7e3303ef4e97c83d85e1a898dcd39bd0574848c8b270a8bf734e035e6202854e14d3f0003f81ef2d3702a2ff445e82e5d13bf2cbc0ab8e3b5608a6602d0a84ef99d27ea4b1eba95f6fa005ffb154cf8dec60c003484a64c39e92bfd231b5dda1351115fefbc6de06fae0c727b1c672cfe2ec66d9ccf6d515c8131268eb03ae4c91a6e93dca19034c380395";
++    const TEST_N_HEX: &str = "b533e82804e1f7cf9a5bdb827e3deaaf178cbcc927b54d2288c580602f13966e5a03645c040b2d0efc3bed37e3a1b488de7a0d7105ae28975641f2e563f9a646de7af9c1b0f88c097d6f540889d1670eacef0a668d02971e446f35ca930fe11063f965bab49b852cfc922e83de403442e925093195aac0d6fbcf1879bfcd6082d265b50c8dc1d2e7d0694638a92fd98fb722e45d8a0964b16226ed1e87778e58285583f5fd89033e434741f847325558502c1f67f3e02371847903264d5345b458b27a7ab97e35427e2a5d0276bb1707c5e53709ec562aa3b8f65ab384ce4e56ee0b82a3e36570c8e38c372f23e19a6c86dd8270758768e1e7a9e9bd233a3623";
++    const TEST_D_HEX: &str = "4c4eeab287b3dd9748caec3b1d0cd81b1a50c363f6dbebfae21c423ebf3481824157f258a9bf471f6b6b952f97260f102098c7b6540d0ebd04af4b29fd1b3241e0096bca7ccb7eb5b46440c043c1b2a3c481fa204bbbce86098dc7da626a2a7eab8b68a2e2d227985558fe4bbc39cf886a0495c592e0d0caf84a33657a37742f8cf9fdebb8ab7d90efb3b3bf38e5f3d0beb8eea339a03a8fb9ac42d81ed5d904f2ea5130cd1d79e4f4d237f8b76a934d1e4d1d065f497a6666f44ab62bcab21f2bbebe208e508fd8ca97fa0ab09437e6b4ac86b9e24104f6770a0df5e269f322cea3ac09000e2222d683b2170760dba5703bc76de2a770045f61466acf22c571";
++
++    fn unhex(hex: &str) -> Vec<u8> {
++        (0..hex.len())
++            .step_by(2)
++            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
++            .collect()
++    }
++
++    /// Builds an X.509 chain blob (dwVersion = 2) with two entries and the required padding.
++    fn x509_chain_blob(cert_der: &[u8]) -> Vec<u8> {
++        let mut blob = Vec::new();
++        blob.extend_from_slice(&2u32.to_le_bytes());
++        blob.extend_from_slice(&2u32.to_le_bytes());
++        for _ in 0..2 {
++            blob.extend_from_slice(&(cert_der.len() as u32).to_le_bytes());
++            blob.extend_from_slice(cert_der);
++        }
++        blob.extend_from_slice(&[0; 16]);
++        blob
++    }
++
++    /// The X.509 chain path must round-trip under the wire's little-endian
++    /// modpow convention: whatever the client encrypts with the leaf key, the
++    /// private-key holder recovers byte for byte.
++    #[test]
++    fn x509_chain_round_trip() {
++        let cert_der = unhex(TEST_CERT_DER_HEX);
++        let blob = x509_chain_blob(&cert_der);
++        let secret: Vec<u8> = (0..32u8).collect();
++        let cipher = encrypt_with_server_public_key(&blob, &secret).expect("encrypt must succeed on a valid X.509 chain");
++
++        let n = num_bigint::BigUint::from_bytes_be(&unhex(TEST_N_HEX));
++        let d = num_bigint::BigUint::from_bytes_be(&unhex(TEST_D_HEX));
++        let c = num_bigint::BigUint::from_bytes_le(&cipher);
++        let x = c.modpow(&d, &n);
++        let recovered = x.to_bytes_le();
++        assert_eq!(&recovered[..secret.len()], &secret[..]);
++    }
++
++    /// The proprietary RSA1 path must round-trip the same way (the blob's
++    /// modulus is stored little-endian on the wire).
++    #[test]
++    fn proprietary_round_trip() {
++        let n = num_bigint::BigUint::from_bytes_be(&unhex(TEST_N_HEX));
++        let n_wire_le = n.to_bytes_le();
++
++        let mut blob = Vec::new();
++        blob.extend_from_slice(&1u32.to_le_bytes()); // dwVersion = proprietary
++        blob.extend_from_slice(b"RSA1");
++        blob.extend_from_slice(&((n_wire_le.len() + 8) as u32).to_le_bytes()); // keyLen
++        blob.extend_from_slice(&((n_wire_le.len() * 8) as u32).to_le_bytes()); // bitLen
++        blob.extend_from_slice(&((n_wire_le.len() - 1) as u32).to_le_bytes()); // dataLen
++        blob.extend_from_slice(&65537u32.to_le_bytes()); // pubExp
++        blob.extend_from_slice(&n_wire_le); // modulus
++
++        let secret: Vec<u8> = (0..32u8).collect();
++        let cipher = encrypt_with_server_public_key(&blob, &secret).expect("encrypt must succeed on a valid RSA1 blob");
++
++        let d = num_bigint::BigUint::from_bytes_be(&unhex(TEST_D_HEX));
++        let c = num_bigint::BigUint::from_bytes_le(&cipher);
++        let x = c.modpow(&d, &n);
++        let recovered = x.to_bytes_le();
++        assert_eq!(&recovered[..secret.len()], &secret[..]);
++    }
++
++    /// A chain whose length field exceeds the available bytes
++    /// must surface the truncation with blob diagnostics, not panic.
++    #[test]
++    fn truncated_blob_reports_diagnostics() {
++        let blob = vec![2u8, 0, 0, 0, 2, 0, 0, 0, 0xFF, 0, 0, 0];
++        let error = encrypt_with_server_public_key(&blob, &[0u8; 32]).unwrap_err();
++        assert!(matches!(error, SecurityError::CertTruncated(_)));
++        assert!(error.to_string().contains("blob 12B"));
++    }
++
++    /// A chain whose leaf certificate is not valid DER surfaces the parse
++    /// failure with the blob diagnostics (instead of a bare error).
++    #[test]
++    fn x509_leaf_parse_failure_carries_context() {
++        let mut blob = x509_chain_blob(&unhex(TEST_CERT_DER_HEX));
++        // Replace the leaf certificate with a short garbage buffer, keeping
++        // the declared length field consistent so the chain walk succeeds
++        // and the failure lands in the leaf parse.
++        let leaf_end = blob.len() - 16;
++        let leaf_start = leaf_end - unhex(TEST_CERT_DER_HEX).len();
++        for byte in &mut blob[leaf_start..leaf_end] {
++            *byte = 0xA5;
++        }
++        let error = encrypt_with_server_public_key(&blob, &[0u8; 32]).unwrap_err();
++        assert!(matches!(error, SecurityError::CertNoPublicKey(_)));
++        assert!(error.to_string().contains("blob"));
++    }
++}
 diff --git a/crates/ironrdp-rdpsnd/src/client.rs b/crates/ironrdp-rdpsnd/src/client.rs
 index ab62dde2..7feff02c 100644
 --- a/crates/ironrdp-rdpsnd/src/client.rs
@@ -2464,7 +2759,7 @@ index 04554bcb..886cbfbf 100644
  qoicoubeh = { version = "0.5", optional = true }
  zstd-safe = { version = "7.2", optional = true, features = ["std"] }
 diff --git a/crates/ironrdp-session/src/active_stage.rs b/crates/ironrdp-session/src/active_stage.rs
-index c9889218..cf40faa6 100644
+index c9889218..2d9e66ea 100644
 --- a/crates/ironrdp-session/src/active_stage.rs
 +++ b/crates/ironrdp-session/src/active_stage.rs
 @@ -1,7 +1,8 @@
@@ -2494,14 +2789,16 @@ index c9889218..cf40faa6 100644
  use ironrdp_pdu::rdp::multitransport::{MultitransportRequestPdu, MultitransportResponsePdu};
  use ironrdp_pdu::rdp::refresh_rectangle::RefreshRectanglePdu;
  use ironrdp_pdu::rdp::server_redirection::ServerRedirectionPdu;
-@@ -25,14 +27,16 @@ use ironrdp_pdu::slow_path::{self, GraphicsUpdateType};
+@@ -25,14 +27,18 @@ use ironrdp_pdu::slow_path::{self, GraphicsUpdateType};
  use ironrdp_pdu::window::{
      WindowingOrder, WindowingOrdersUpdate, try_decode_fast_path_windowing_orders, try_decode_slow_path_windowing_orders,
  };
 +use ironrdp_pdu::x224::X224;
  use ironrdp_pdu::{Action, mcs};
  use ironrdp_rdpei::RdpeiClient;
-+use ironrdp_rdpsec::{SEC_AUTODETECT_RSP, SEC_ENCRYPT, SEC_SECURE_CHECKSUM, SEC_TRANSPORT_RSP, SharedSecurity};
++use ironrdp_rdpsec::{
++    SEC_AUTODETECT_RSP, SEC_ENCRYPT, SEC_LICENSE_PKT, SEC_SECURE_CHECKSUM, SEC_TRANSPORT_RSP, SharedSecurity,
++};
  use ironrdp_svc::{StaticChannelSet, SvcMessage, SvcProcessor, SvcProcessorMessages};
 -use tracing::{debug, warn};
 +use tracing::{debug, trace, warn};
@@ -2513,7 +2810,7 @@ index c9889218..cf40faa6 100644
  
  fn to_bulk_compression_type(compression_type: CompressionType) -> BulkCompressionType {
      match compression_type {
-@@ -52,6 +56,11 @@ pub struct ActiveStage {
+@@ -52,6 +58,11 @@ pub struct ActiveStage {
      window_support_level: Option<WindowSupportLevel>,
      graphics_output_needs_full_refresh: bool,
      damage_regions: Vec<InclusiveRectangle>,
@@ -2525,7 +2822,7 @@ index c9889218..cf40faa6 100644
  }
  
  /// Builder for [`ActiveStage`].
-@@ -70,6 +79,9 @@ pub struct ActiveStageBuilder {
+@@ -70,6 +81,9 @@ pub struct ActiveStageBuilder {
      pub enable_server_pointer: bool,
      /// Use software rendering mode for pointer bitmap generation.
      pub pointer_software_rendering: bool,
@@ -2535,7 +2832,7 @@ index c9889218..cf40faa6 100644
  }
  
  impl ActiveStageBuilder {
-@@ -83,6 +95,7 @@ impl ActiveStageBuilder {
+@@ -83,6 +97,7 @@ impl ActiveStageBuilder {
              compression_type,
              enable_server_pointer,
              pointer_software_rendering,
@@ -2543,7 +2840,7 @@ index c9889218..cf40faa6 100644
          } = self;
  
          let x224_processor = x224::Processor::new(
-@@ -110,6 +123,9 @@ impl ActiveStageBuilder {
+@@ -110,6 +125,9 @@ impl ActiveStageBuilder {
              window_support_level: None,
              graphics_output_needs_full_refresh: false,
              damage_regions: Vec::new(),
@@ -2553,7 +2850,7 @@ index c9889218..cf40faa6 100644
          }
      }
  }
-@@ -172,11 +188,10 @@ impl ActiveStage {
+@@ -172,11 +190,10 @@ impl ActiveStage {
          // Mouse move events are prevalent, so we can preallocate space for
          // response frames + graphics update.
          let mut output = Vec::with_capacity(events.len().div_ceil(FastPathInput::MAX_EVENTS) + 1);
@@ -2569,7 +2866,7 @@ index c9889218..cf40faa6 100644
  
          // If pointer rendering is disabled - we can skip the rest
          if !self.enable_server_pointer {
-@@ -224,23 +239,25 @@ impl ActiveStage {
+@@ -224,23 +241,25 @@ impl ActiveStage {
          self.damage_regions.clear();
          let (mut stage_outputs, processor_updates) = match action {
              Action::FastPath => {
@@ -2600,7 +2897,7 @@ index c9889218..cf40faa6 100644
                  let mut stage_outputs = Vec::new();
                  let mut processor_updates = Vec::new();
  
-@@ -315,9 +332,42 @@ impl ActiveStage {
+@@ -315,9 +334,42 @@ impl ActiveStage {
  
          self.widen_to_full_refresh(image, &mut stage_outputs);
  
@@ -2643,7 +2940,7 @@ index c9889218..cf40faa6 100644
      /// Drains the client-side EGFX compositor: follows a pending `ResetGraphics`, composites
      /// each completed-frame output region into `image` and records its damage.
      ///
-@@ -376,6 +426,275 @@ impl ActiveStage {
+@@ -376,6 +428,305 @@ impl ActiveStage {
          }
      }
  
@@ -2720,6 +3017,36 @@ index c9889218..cf40faa6 100644
 +            return Ok(Cow::Borrowed(frame));
 +        }
 +        let flags = u16::from_le_bytes([data.user_data[0], data.user_data[1]]);
++        if flags & SEC_LICENSE_PKT != 0 {
++            // A Server License PDU after the connection sequence's licensing
++            // exchange (observed mid-session when a Windows server reattaches
++            // a taken-over session): session-management traffic that carries
++            // no Share Control header and expects no client response. Consume
++            // the keystream for the encrypted variant — every received frame
++            // must advance the receive RC4 stream or later decryptions desync
++            // into garbage — then drop the PDU by handing the demux an empty
++            // Send Data Indication on the same channel.
++            if flags & SEC_ENCRYPT != 0 {
++                if data.user_data.len() < 12 {
++                    return Err(reason_err!("x224", "encrypted slow-path PDU is too short for a MAC"));
++                }
++                let _plaintext = security
++                    .lock()
++                    .unwrap()
++                    .decrypt_checked(&data.user_data[12..], &data.user_data[4..12]);
++            }
++            debug!(
++                len = data.user_data.len(),
++                "Dropped a late Server License PDU outside the licensing exchange"
++            );
++            let empty = mcs::McsMessage::SendDataIndication(mcs::SendDataIndication {
++                initiator_id: data.initiator_id,
++                channel_id: data.channel_id,
++                user_data: Cow::Owned(Vec::new()),
++            });
++            let frame = encode_vec(&X224(empty)).map_err(SessionError::encode)?;
++            return Ok(Cow::Owned(frame));
++        }
 +        if flags & SEC_ENCRYPT == 0 {
 +            trace!(
 +                "X224PLAIN ch={} len={} raw={}",
@@ -2919,7 +3246,7 @@ index c9889218..cf40faa6 100644
      /// Replaces the fast-path processor wholesale.
      ///
      /// Prefer [`ActiveStage::reactivate`] for a Deactivation-Reactivation Sequence: it also
-@@ -531,12 +850,18 @@ impl ActiveStage {
+@@ -531,12 +882,18 @@ impl ActiveStage {
  
      /// Send a pdu on the static global channel. Typically used to send input events
      pub fn encode_static(&self, output: &mut WriteBuf, pdu: ShareDataPdu) -> SessionResult<usize> {
@@ -2940,7 +3267,7 @@ index c9889218..cf40faa6 100644
      }
  
      pub fn get_svc_processor<T: SvcProcessor + 'static>(&mut self) -> Option<&T> {
-@@ -576,13 +901,24 @@ impl ActiveStage {
+@@ -576,13 +933,24 @@ impl ActiveStage {
          Some(dvc.processor().ready())
      }
  
@@ -2967,7 +3294,7 @@ index c9889218..cf40faa6 100644
      }
  
      /// Completes an SVC request for a runtime-defined channel name.
-@@ -591,7 +927,10 @@ impl ActiveStage {
+@@ -591,7 +959,10 @@ impl ActiveStage {
          channel_name: &ChannelName,
          messages: Vec<SvcMessage>,
      ) -> SessionResult<Vec<u8>> {
@@ -2979,7 +3306,7 @@ index c9889218..cf40faa6 100644
      }
  
      /// Marks the reliable UDP tunnel as available for DRDYNVC Soft-Sync.
-@@ -1206,6 +1545,11 @@ pub fn composite_graphics_pipeline(
+@@ -1206,6 +1577,11 @@ pub fn composite_graphics_pipeline(
      if let Some((width, height)) = output_reset {
          image.reset_preserving_pointer(width, height)?;
      }
@@ -2991,7 +3318,7 @@ index c9889218..cf40faa6 100644
      let (region, regions) =
          composite_graphics_updates(image, gfx.drain_output().into_iter().map(|u| (u.region, u.data)))?;
      Ok(CompositedGraphics {
-@@ -1299,6 +1643,7 @@ mod tests {
+@@ -1299,6 +1675,7 @@ mod tests {
              compression_type: None,
              enable_server_pointer: true,
              pointer_software_rendering: false,
@@ -2999,7 +3326,7 @@ index c9889218..cf40faa6 100644
          }
          .build();
  
-@@ -1321,6 +1666,7 @@ mod tests {
+@@ -1321,6 +1698,7 @@ mod tests {
              compression_type: None,
              enable_server_pointer: false,
              pointer_software_rendering: false,
@@ -3007,7 +3334,7 @@ index c9889218..cf40faa6 100644
          }
          .build();
          let response = MultitransportResponsePdu::success(42);
-@@ -1347,6 +1693,7 @@ mod tests {
+@@ -1347,6 +1725,7 @@ mod tests {
              compression_type: None,
              enable_server_pointer: false,
              pointer_software_rendering: false,
@@ -3015,7 +3342,7 @@ index c9889218..cf40faa6 100644
          }
          .build();
          let mut image = DecodedImage::new(PixelFormat::RgbA32, 1, 1);
-@@ -1392,6 +1739,7 @@ mod tests {
+@@ -1392,6 +1771,7 @@ mod tests {
              compression_type: None,
              enable_server_pointer: true,
              pointer_software_rendering: true,
@@ -3023,7 +3350,7 @@ index c9889218..cf40faa6 100644
          }
          .build();
          let mut image = DecodedImage::new(PixelFormat::RgbA32, 8, 8);
-@@ -1840,6 +2188,7 @@ mod tests {
+@@ -1840,6 +2220,7 @@ mod tests {
              compression_type: None,
              enable_server_pointer: false,
              pointer_software_rendering: false,
@@ -3096,6 +3423,58 @@ index 00000000..3016888d
 +        assert!(is_activation_frame(Action::X224, &[3, 0], 1003).is_err());
 +    }
 +}
+diff --git a/crates/ironrdp-session/src/x224/mod.rs b/crates/ironrdp-session/src/x224/mod.rs
+index 8b7360c0..7a91c28b 100644
+--- a/crates/ironrdp-session/src/x224/mod.rs
++++ b/crates/ironrdp-session/src/x224/mod.rs
+@@ -354,7 +354,46 @@ impl Processor {
+     ) -> SessionResult<Vec<ProcessorOutput>> {
+         debug_assert_eq!(data_ctx.channel_id, self.io_channel_id);
+ 
+-        let io_channel = ironrdp_pdu::rdp::headers::decode_io_channel(data_ctx).map_err(SessionError::decode)?;
++        // A late Server License PDU (session-management traffic, observed when
++        // a Windows server reattaches a taken-over session) carries its own
++        // BasicSecurityHeader with the LICENSE_PKT flag instead of a Share
++        // Control header: licensing already ran during the connection sequence
++        // and late license PDUs expect no client response. The pduType field
++        // (offset 2..4) is never zero for a Share Control header, so the
++        // flags_hi == 0 guard cannot misfire on ordinary share traffic.
++        if data_ctx.user_data.len() >= 4
++            && u16::from_le_bytes([data_ctx.user_data[0], data_ctx.user_data[1]]) & ironrdp_rdpsec::SEC_LICENSE_PKT != 0
++            && u16::from_le_bytes([data_ctx.user_data[2], data_ctx.user_data[3]]) == 0
++        {
++            debug!(
++                len = data_ctx.user_data.len(),
++                "Ignoring a late Server License PDU outside the licensing exchange"
++            );
++            return Ok(Vec::new());
++        }
++
++        let io_channel = ironrdp_pdu::rdp::headers::decode_io_channel(data_ctx).map_err(|error| {
++            // Surface the offending bytes in the error itself: this decode
++            // sits on the boundary of every server management stream, and
++            // without them a failed decode here is unattributable from the
++            // desktop log alone (the WASM client's tracing does not reach
++            // it).
++            let head_hex = data_ctx
++                .user_data
++                .iter()
++                .take(96)
++                .map(|byte| format!("{byte:02X}"))
++                .collect::<Vec<_>>()
++                .join(" ");
++            SessionError::reason(
++                "X224",
++                format!(
++                    "IO channel PDU decode failed ({} bytes, head: {}): {error}",
++                    data_ctx.user_data.len(),
++                    head_hex
++                ),
++            )
++        })?;
+ 
+         match io_channel {
+             IoChannelPdu::Data(ctx) => Self::process_share_data(ctx, bulk_decompressor),
 diff --git a/crates/ironrdp-testsuite-core/Cargo.toml b/crates/ironrdp-testsuite-core/Cargo.toml
 index 59021cfc..09f9b52e 100644
 --- a/crates/ironrdp-testsuite-core/Cargo.toml
