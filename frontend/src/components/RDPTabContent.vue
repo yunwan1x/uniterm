@@ -911,7 +911,7 @@ function onKeyDown(e: KeyboardEvent) {
   e.stopPropagation()
   const scancode = KEY_SCANCODES[e.code]
   if (scancode === undefined) return
-  queueKey(scancode, true, e.repeat, e.ctrlKey, e.metaKey, e.shiftKey)
+  queueKey(scancode, true, e.ctrlKey, e.metaKey, e.shiftKey)
 }
 
 function onKeyUp(e: KeyboardEvent) {
@@ -919,11 +919,11 @@ function onKeyUp(e: KeyboardEvent) {
   e.preventDefault()
   e.stopPropagation()
   const scancode = KEY_SCANCODES[e.code]
-  if (scancode !== undefined) queueKey(scancode, false, false, false, false, false)
+  if (scancode !== undefined) queueKey(scancode, false, false, false, false)
 }
 
-function queueKey(scancode: number, down: boolean, repeat: boolean, ctrl: boolean, meta: boolean, shift: boolean) {
-  clipboard.queueInput(() => sendScancode(scancode, down), down && !repeat && isRdpPasteKey(scancode, ctrl, meta, shift))
+function queueKey(scancode: number, down: boolean, ctrl: boolean, meta: boolean, shift: boolean) {
+  clipboard.queueInput(() => sendScancode(scancode, down), down && isRdpPasteKey(scancode, ctrl, meta, shift))
 }
 
 // Combos the local OS reserves before they can reach the webview
@@ -987,7 +987,7 @@ function onNativeKey(data: NativeRdpKey) {
     onFocusIn()
     return
   }
-  queueKey(data.scancode, data.down, data.repeat, data.ctrl, data.meta, data.shift)
+  queueKey(data.scancode, data.down, data.ctrl, data.meta, data.shift)
 }
 
 function onVisibilityChange() {
@@ -1143,10 +1143,10 @@ function onMobileText(chars: string) {
       clipboard.queueInput(() => sendUnicodeChar(ch))
       continue
     }
-    if (key.shift) queueKey(KEY_SCANCODES.ShiftLeft, true, false, false, false, false)
-    queueKey(key.scancode, true, false, false, false, key.shift)
-    queueKey(key.scancode, false, false, false, false, false)
-    if (key.shift) queueKey(KEY_SCANCODES.ShiftLeft, false, false, false, false, false)
+    if (key.shift) queueKey(KEY_SCANCODES.ShiftLeft, true, false, false, false)
+    queueKey(key.scancode, true, false, false, key.shift)
+    queueKey(key.scancode, false, false, false, false)
+    if (key.shift) queueKey(KEY_SCANCODES.ShiftLeft, false, false, false, false)
   }
 }
 
@@ -1164,7 +1164,7 @@ function sendUnicodeChar(ch: string) {
 
 function onMobileSpecial(code: string, down: boolean) {
   const scancode = KEY_SCANCODES[code]
-  if (scancode !== undefined) queueKey(scancode, down, false, false, false, false)
+  if (scancode !== undefined) queueKey(scancode, down, false, false, false)
 }
 
 function rotationUnitFromEvent(e: WheelEvent) {

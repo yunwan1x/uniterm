@@ -194,20 +194,18 @@ export function useRdpClipboard(
     if (!image && !text) return
     e.preventDefault()
     const { session, mod } = target
-    inputQueue.enqueue(async () => {
-      if (active !== target) return
-      let content: string | RdpClipboardContent | undefined = text
+    queueSynchronizedPaste(async () => {
+      if (active !== target) return false
+      let content: string | RdpClipboardContent = text ?? ''
       if (image) {
         // Explorer file copies may also expose image MIME data. Keep file-copy
         // semantics when the native clipboard explicitly contains file paths.
         const files = await ClipboardGetFiles()
         content = files.length ? { kind: 'files', files } : { kind: 'image', png: await normalizeClipboardImage(image) }
       }
+      return active === target && await syncLocalClipboardNow(content)
+    }, () => {
       if (active !== target) return
-      await syncLocalClipboardNow(content)
-      if (active !== target) return
-      // Paste only after a successful advertisement, never stale clipboard data
-      // after a rejected image or into a newly connected session.
       const tx = new mod.InputTransaction()
       for (const [code, down] of [[0x1d, true], [0x2f, true], [0x2f, false], [0x1d, false]] as const) {
         tx.addEvent(down ? mod.DeviceEvent.keyPressed(code) : mod.DeviceEvent.keyReleased(code))
@@ -223,9 +221,9 @@ export function useRdpClipboard(
   // already there — no paste-time race.
   let clipPollTimer: ReturnType<typeof setInterval> | null = null
 
-  async function syncLocalClipboardNow(content?: string | RdpClipboardContent): Promise<void> {
+  async function syncLocalClipboardNow(content?: string | RdpClipboardContent): Promise<boolean> {
     if (content !== undefined && browserFilesEnabled.value) browserFiles.remoteText()
-    if (isConnected()) await clipboardSync?.sync(false, content)
+    return isConnected() && (await clipboardSync?.syncForPaste(content)) === true
   }
 
   async function advertiseClipboard(target: ClipboardSession, send: () => Promise<void>): Promise<void> {
@@ -273,9 +271,18 @@ export function useRdpClipboard(
     inputQueue.clear()
   }
 
+  function queueSynchronizedPaste(prepare: () => Promise<boolean>, action: () => void) {
+    let synchronized = false
+    inputQueue.enqueue(async () => {
+      synchronized = await prepare()
+      if (!synchronized) throw new Error('Current clipboard could not be synchronized')
+    })
+    inputQueue.enqueue(() => { if (synchronized) action() })
+  }
+
   function queueInput(action: () => void, syncClipboard = false) {
-    if (syncClipboard) inputQueue.enqueue(() => syncLocalClipboardNow())
-    inputQueue.enqueue(action)
+    if (syncClipboard) queueSynchronizedPaste(syncLocalClipboardNow, action)
+    else inputQueue.enqueue(action)
   }
 
   return {

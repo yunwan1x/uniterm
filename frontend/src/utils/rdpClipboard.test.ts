@@ -112,11 +112,25 @@ describe('RDP clipboard synchronization', () => {
     f.set({ kind: 'text', text: 'new local copy' })
     f.bridge.publish.mockReturnValueOnce(ack.promise)
     const poll = f.sync.sync()
-    const paste = f.sync.sync()
+    const paste = f.sync.syncForPaste()
     await vi.waitFor(() => expect(f.bridge.publish).toHaveBeenCalledTimes(2))
     ack.resolve()
-    await Promise.all([poll, paste])
+    await poll
+    await expect(paste).resolves.toBe(true)
     expect(f.bridge.publish).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports an acknowledged paste as superseded when the remote clipboard changes in flight', async () => {
+    const f = fixture()
+    await f.sync.requestFormatList()
+    const ack = deferred<void>()
+    f.bridge.publish.mockReturnValueOnce(ack.promise)
+    const paste = f.sync.syncForPaste('new local copy')
+    await vi.waitFor(() => expect(f.bridge.publish).toHaveBeenCalledTimes(2))
+    const incoming = f.sync.receiveText('new remote copy')
+    ack.resolve()
+    await expect(paste).resolves.toBe(false)
+    await incoming
   })
 
   it('does not echo downloaded files and detects switching back to text', async () => {
