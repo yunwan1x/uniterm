@@ -161,6 +161,23 @@ func (s *FTPSession) Connect(config ConnectionConfig) error {
 	s.mu.Lock()
 	s.cwd = "/"
 	s.mu.Unlock()
+	// Seed the start path from the connection config before reporting
+	// connected: CWD resolves ~ and relative paths server-side; failure
+	// keeps the login default. The local pane is seeded independently.
+	if dir := strings.TrimSpace(config.Cwd); dir != "" {
+		if err := conn.ChangeDir(dir); err == nil {
+			// Query the server-resolved directory so the session cwd stays
+			// absolute even when the start path was relative.
+			s.mu.Lock()
+			if wd, werr := conn.CurrentDir(); werr == nil && wd != "" {
+				s.cwd = path.Clean(wd)
+			} else {
+				s.cwd = path.Clean(dir)
+			}
+			s.mu.Unlock()
+		}
+	}
+	applyLocalStartDir(&s.localFSOps, config.LocalDir)
 	s.encName = encName
 	s.enc = enc
 	s.rawNames = sync.Map{} // fresh connection, no names seen yet
@@ -286,6 +303,13 @@ func (s *FTPSession) ftpList(dir string) ([]*ftp.Entry, error) {
 
 	filtered := make([]*ftp.Entry, 0, len(entries))
 	for _, e := range entries {
+		// Device-style `ls` output pads columns with several spaces; the
+		// parser only consumes one delimiter, so the surplus spaces end up
+		// inside the name. They are never part of the real name but would
+		// break every path built from it later (e.g. CWD "/ led_data"),
+		// while the panel hides them because HTML collapses whitespace.
+		// Trim the ends only — interior spaces are real name characters.
+		e.Name = strings.TrimSpace(e.Name)
 		if e.Name == "." || e.Name == ".." {
 			continue
 		}
@@ -392,7 +416,7 @@ func (s *FTPSession) ChangeRemoteDir(dir string) (FileListResult, error) {
 	entries, err := s.ftpList(target)
 	s.connMu.Unlock()
 	if err != nil {
-		return FileListResult{}, fmt.Errorf("no such directory: %s", target)
+		return FileListResult{}, fmt.Errorf("no such directory: %s: %w", target, err)
 	}
 	s.mu.Lock()
 	s.cwd = target

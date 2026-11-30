@@ -120,6 +120,7 @@
       <DisplayPerformanceSwitch :enabled="showPerformance" @toggle="togglePerformance(); focusDesktop()" />
       <button class="rdp-window-btn" :disabled="openingWindow || status !== 'connected'" :title="t('android.floating')" :aria-label="t('android.floating')" @click="openFloatingWindow"><PictureInPicture2 :size="16" /></button>
       <button class="rdp-window-btn" :disabled="status !== 'connected'" :title="t('android.detachedWindow')" :aria-label="t('android.detachedWindow')" @click="openDetachedWindow"><ExternalLink :size="16" /></button>
+      <RemoteDesktopKeysMenu :disabled="status !== 'connected'" @send="onSendKeys" @closed="focusDesktop" />
       <button class="rdp-fullscreen-btn" @click="toggleFullscreen">{{ t('remoteDesktop.fullscreen') }}</button>
     </div>
 
@@ -150,6 +151,15 @@
         >
           <el-option v-for="r in resolutionOptions" :key="r.value" :value="r.value" :label="r.label" />
         </el-select>
+      </template>
+      <template #keys>
+        <RemoteDesktopKeysMenu
+          compact
+          :disabled="status !== 'connected'"
+          :teleported="false"
+          @send="onSendKeys"
+          @closed="focusDesktop"
+        />
       </template>
       <!-- Keep the toolbar order identical to the status bar: resolution, zoom, quality. -->
       <template #after-zoom>
@@ -211,6 +221,7 @@ import { useDisplayPerformance } from '../composables/useDisplayPerformance'
 import { displayCounters } from '../utils/displayPerformance'
 import { observeMainThreadPerformance } from '../rdp/mainThreadPerformance'
 import RemoteDesktopToolbar from './RemoteDesktopToolbar.vue'
+import RemoteDesktopKeysMenu from './RemoteDesktopKeysMenu.vue'
 import RemoteMobileControls from './RemoteMobileControls.vue'
 import RdpFloatingKeyboard from './RdpFloatingKeyboard.vue'
 import RdpKeysMenu from './RdpKeysMenu.vue'
@@ -238,7 +249,7 @@ import { RdpFileTransfer } from '../utils/rdpFileTransfer'
 import { adaptiveRdpSize, rdpPointerPosition, rdpResizeRequests } from '../utils/rdpGeometry'
 import type { RdpDesktopSize } from '../utils/rdpGeometry'
 import { XrdpScaleRefresh } from '../utils/xrdpScaleRefresh'
-import { normalizeRdpQuality, rdpQualityProfile } from '../utils/rdpQuality'
+import { normalizeRdpQuality, qualityExtensions } from '../utils/rdpQuality'
 import type { RdpQuality } from '../utils/rdpQuality'
 import { RDP_RESOLUTION_PRESETS, resolutionSentinels, seedResolutionChoice } from '../utils/rdpResolutions'
 import type { RdpResolutionChoice } from '../utils/rdpResolutions'
@@ -247,7 +258,7 @@ import { rdpErrorHintKey } from '../utils/rdpErrorHint'
 import { adaptiveSizeRatio, zoomedCssSize } from '../utils/rdpZoom'
 import RemoteDesktopZoomSelect from './RemoteDesktopZoomSelect.vue'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
-import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
+import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_COMBOS, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
 import { charToScancode } from '../utils/remoteCharInput'
 import { resolveIdentityCredentials } from '../utils/identityCredentials'
@@ -666,13 +677,13 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     // requires the autologon extension patch in the WASM build.
     builder.extension(new mod.Extension('autologon', !!effectivePassword.value))
     // Low-bandwidth tiers negotiate a smaller connection_type and strip
-    // server-side graphics features (theming and animations). The
-    // bundled engine supports these options on every connection.
-    // Send the default profile too: the engine defaults to LAN/high quality,
-    // not our UI's balanced tier. Otherwise selecting Balanced has no effect.
-    const profile = rdpQualityProfile(activeQuality.value)
-    builder.extension(new mod.Extension('connection_type', profile.connectionType))
-    builder.extension(new mod.Extension('performance_flags', profile.performanceFlags))
+    // server-side graphics features (wallpaper, theming, animations). The
+    // selected tier is always sent, including the default `balanced`: the
+    // engine's built-in values are LAN/high, so omitting it would silently
+    // keep the server defaults instead of the tier shown in the UI.
+    for (const ext of qualityExtensions(activeQuality.value)) {
+      builder.extension(new mod.Extension(ext.name, ext.value))
+    }
     sessionQuality.value = activeQuality.value
     sessionResolution.value = activeResolution.value
     // Servers with Display Control resize in place; older servers use the
@@ -1135,6 +1146,28 @@ function queueKey(scancode: number, down: boolean, repeat: boolean, ctrl: boolea
   inputQueue.enqueue(() => sendScancode(scancode, down))
 }
 
+// Combos the local OS reserves before they can reach the webview
+// (Ctrl+Alt+Del, Win+L) plus a few conveniences, each sent as one
+// press-then-release scancode transaction — the same sequence mstsc sends.
+function sendCombo(scancodes: number[]) {
+  if (!session || !wasmModule) return
+  try {
+    const tx = new wasmModule.InputTransaction()
+    for (const code of scancodes) tx.addEvent(wasmModule.DeviceEvent.keyPressed(code))
+    for (const code of [...scancodes].reverse()) tx.addEvent(wasmModule.DeviceEvent.keyReleased(code))
+    session.applyInputs(tx)
+  } catch (err) {
+    rdpLog(`key combo send failed: ${String(err)}`)
+  }
+}
+
+function onSendKeys(id: string) {
+  const combo = REMOTE_KEY_COMBOS[id]
+  if (!combo || status.value !== 'connected') return
+  sendCombo(combo)
+  focusDesktop()
+}
+
 function ownsRemoteKeyboard(): boolean {
   return status.value === 'connected' && ownerDocument().hasFocus() && ownerDocument().activeElement === container.value
 }
@@ -1487,6 +1520,11 @@ let canvasObserver: MutationObserver | null = null
 let pixelRatioQuery: MediaQueryList | null = null
 let reconnecting = false
 let lastResizeRequest: RdpDesktopSize | null = null
+// Target the last reconnect was issued for. A fresh connection at this size
+// that STILL doesn't land on it means the server won't hold it (clamps the
+// negotiated size, or DPI sync readjusts it) — reconnecting again just loops,
+// so every reconnect path checks this before dialing the same size twice.
+let reconnectSizeTarget: RdpDesktopSize | null = null
 // Desktop scale percent reported over the Display Control channel with the
 // last resize, or null before the first send after (re)connect.
 let lastScaleRequest: number | null = null
@@ -1589,6 +1627,7 @@ async function reconnectWithSize(width: number, height: number) {
   if (disposed || reconnecting) return
   reconnecting = true
   let generation = clientGeneration
+  reconnectSizeTarget = { width, height }
   try {
     teardownClient()
     generation = clientGeneration
@@ -1649,6 +1688,11 @@ function requestAdaptiveResize() {
   const targetSize = adaptiveDesktopSize()
   if (!targetSize) return
   const { width, height } = targetSize
+  // A new target re-arms the one-reconnect-per-target guard; only repeats at
+  // the same size stay blocked.
+  if (lastResizeRequest?.width !== width || lastResizeRequest?.height !== height) {
+    reconnectSizeTarget = null
+  }
   const cur = currentDesktopSize()
   const sizeChanged = cur?.width !== width || cur.height !== height
   if (displayControlUsable === false) {
@@ -1704,12 +1748,22 @@ function requestAdaptiveResize() {
         displayControlUsable = true
       } else {
         displayControlUsable = false
+        // One reconnect per exact target: if a fresh connection at this size
+        // still doesn't hold it, accept the server's size instead of looping
+        // (mobile links can also exceed the 2s probe, making the first fail
+        // spurious — a real viewport change re-arms the guard via the new
+        // target above).
+        if (reconnectSizeTarget?.width === width && reconnectSizeTarget.height === height) {
+          rdpLog(`adaptive resize: reconnect at ${width}x${height} did not stick (server at ${now?.width}x${now?.height}); keeping server size`)
+          return
+        }
         reconnectWithSize(width, height)
       }
     }, 2000)
   } catch (e) {
     rdpLog(`adaptive resize failed: ${String(e)}`)
     displayControlUsable = false
+    if (reconnectSizeTarget?.width === width && reconnectSizeTarget.height === height) return
     reconnectWithSize(width, height)
   }
 }

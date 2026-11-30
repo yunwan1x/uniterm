@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { qualityExtensions } from './rdpQuality'
 
 // Exercise the component's actual lifecycle functions without mounting its
 // unrelated dialogs/stores/native bindings. No copied implementation is tested.
@@ -50,7 +51,7 @@ function fixture() {
     isWebServerMode: async () => true, loadWasm: async () => mod,
     effectiveUser: ref('test'), effectivePassword: ref(''),
     resolveDesktopSize: () => ({ width: 1280, height: 720 }),
-    lastResizeRequest: null, lastScaleRequest: null, scaleSyncAttempts: 0,
+    lastResizeRequest: null, lastScaleRequest: null, reconnectSizeTarget: null, scaleSyncAttempts: 0,
     xrdpScaleRefresh: { observe: vi.fn(), pending: false },
     displayControlUsable: null, clearScaleSync: () => {}, rdpLog: vi.fn(),
     activeQuality: ref('balanced'), activeGraphicsMode: ref('gfx'),
@@ -62,7 +63,7 @@ function fixture() {
     audioEnabled: ref(true), audioBlocked: ref(false),
     RdpAudioPlayer: class { setEnabled() {} unlock() {} onStats() {} dispose() {} },
     capture: { enabled: () => false }, sessionGraphicsMode: ref('gfx'),
-    rdpQualityProfile: () => ({ connectionType: 6, performanceFlags: 0 }),
+    qualityExtensions,
     sessionQuality: ref('balanced'), sessionResolution: ref('fixed'),
     onCursorStyle: () => {}, onRemoteClipboard: () => {}, describeError: (e: Error) => e.message,
     backendErrorText: (e: Error) => e.message, reconnecting: false,
