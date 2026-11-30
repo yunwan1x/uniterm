@@ -47,8 +47,9 @@ function fixture() {
     status: ref('connected'), errorMessage: ref(''), framebufferSize: ref(null),
     connectTimer: null, CONNECT_TIMEOUT: 30000, setTimeout, clearTimeout,
     t: (s: string) => s, canvasGeneration: ref(0), nextTick: vi.fn(async () => {}),
-    canvasObserver: null, browserFilesEnabled: ref(false),
-    isWebServerMode: async () => true, loadWasm: async () => mod,
+    canvasObserver: null, loadWasm: async () => mod,
+    clipboard: { prepare: vi.fn(async () => {}), configure: vi.fn() },
+    audio: { configure: vi.fn(async () => {}) },
     effectiveUser: ref('test'), effectivePassword: ref(''),
     resolveDesktopSize: () => ({ width: 1280, height: 720 }),
     lastResizeRequest: null, lastScaleRequest: null, reconnectSizeTarget: null, scaleSyncAttempts: 0,
@@ -59,18 +60,16 @@ function fixture() {
     isAdaptive: () => false, resolveSecurityMode: () => 'nla-prefer',
     avcFallbackAttempted: false, workerFallbackAttempted: false, canvasFallbackAttempted: false,
     securityFallbackAttempted: false, wasmModule: null,
-    toWebSocketURL: (s: string) => s, proxyAuthToken: () => '', audioPlayer: null,
-    audioEnabled: ref(true), audioBlocked: ref(false),
-    RdpAudioPlayer: class { setEnabled() {} unlock() {} onStats() {} dispose() {} },
+    toWebSocketURL: (s: string) => s, proxyAuthToken: () => '',
     capture: { enabled: () => false }, sessionGraphicsMode: ref('gfx'),
     qualityExtensions,
     sessionQuality: ref('balanced'), sessionResolution: ref('fixed'),
-    onCursorStyle: () => {}, onRemoteClipboard: () => {}, describeError: (e: Error) => e.message,
+    onCursorStyle: () => {}, describeError: (e: Error) => e.message,
     backendErrorText: (e: Error) => e.message, reconnecting: false,
     currentSessionId: ref('old'), CloseSession: vi.fn(async () => {}),
     CreateSession: vi.fn(async () => ({ id: 'new' + (++sessionId), proxyAddr: 'ws://test' })),
     panelStore: { bindSession: vi.fn(), setProxyAddr: vi.fn() }, pendingFallback: false,
-    onContainerResize: vi.fn(), onFocusOut: vi.fn(), stopClipboardPoll: vi.fn(),
+    onContainerResize: vi.fn(), onFocusOut: vi.fn(),
     clearResizeProbe: vi.fn(), pressedMouseButtons: new Set(),
   }
   c.teardownClient = vi.fn(() => {
@@ -176,6 +175,20 @@ describe('RDP session lifecycle recovery', () => {
     expect(c.errorMessage.value).toBe('RDP canvas context unavailable')
     expect(c.reconnecting).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not open an obsolete client after async audio setup', async () => {
+    const { c, builderConnect, unmount } = fixture()
+    let finishAudio!: () => void
+    c.audio.configure.mockImplementationOnce(() => new Promise<void>(resolve => { finishAudio = resolve }))
+    const pending = c.startClient('ws://test')
+    await settle()
+    expect(c.audio.configure).toHaveBeenCalledOnce()
+    unmount()
+    finishAudio()
+    await pending
+    expect(c.clipboard.configure).not.toHaveBeenCalled()
+    expect(builderConnect).not.toHaveBeenCalled()
   })
 
   it('still queues a security fallback behind the active reconnect', async () => {

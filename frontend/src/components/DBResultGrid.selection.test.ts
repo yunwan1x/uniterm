@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
 // Temporary debug harness: verify cell selection state machine in real DOM.
 import { describe, it, expect, beforeAll, afterEach } from 'vitest'
-import { createApp, nextTick } from 'vue'
+import { createApp, h, nextTick, shallowRef } from 'vue'
 import ElementPlus from 'element-plus'
 import DBResultGrid from './DBResultGrid.vue'
-import { resetColumns, setColumnVisible } from '../composables/useTableColumns'
 
 // jsdom has no ResizeObserver; el-table needs it.
 class RO {
@@ -20,17 +19,19 @@ const rows = [
   { id: 'a', name: 'x' },
   { id: 'b', name: 'y' },
 ]
-const columns = [{ name: 'id' }, { name: 'name' }]
+const columns = [{ name: 'id', type: 'text' }, { name: 'name', type: 'text' }]
 
 const mountedApps: ReturnType<typeof createApp>[] = []
 afterEach(() => {
   mountedApps.splice(0).forEach(a => a.unmount())
 })
 
-async function mountGrid(canEdit = false, gridColumns = columns) {
+async function mountGrid(canEdit = false, visibleColumns = shallowRef(columns)) {
   const root = document.createElement('div')
   document.body.appendChild(root)
-  const app = createApp(DBResultGrid, { rows, columns: gridColumns, canEdit })
+  const app = createApp({
+    render: () => h(DBResultGrid, { rows, columns: visibleColumns.value, canEdit }),
+  })
   mountedApps.push(app)
   app.use(ElementPlus)
   app.mount(root)
@@ -79,31 +80,26 @@ describe('DBResultGrid selection (debug)', () => {
   })
 
   it('reindexes cell selection when a middle column is hidden', async () => {
-    const gridColumns = [...columns, { name: 'status' }]
-    const key = 'db:result:' + JSON.stringify(gridColumns.map(column => column.name))
-    const root = await mountGrid(false, gridColumns)
-    try {
-      const previous = root.querySelector('[data-db-c="1"]') as HTMLElement
-      stubPoint(previous)
-      mousedown(previous)
-      await nextTick()
-      expect(previous.closest('td')?.className).toContain('db-cell-selected')
+    const visibleColumns = shallowRef([...columns, { name: 'status', type: 'text' }])
+    const root = await mountGrid(false, visibleColumns)
+    const previous = root.querySelector('[data-db-c="1"]') as HTMLElement
+    stubPoint(previous)
+    mousedown(previous)
+    await nextTick()
+    expect(previous.closest('td')?.className).toContain('db-cell-selected')
 
-      setColumnVisible(key, 'name', false)
-      await nextTick()
-      await nextTick()
-      expect(root.querySelector('.db-cell-selected')).toBeNull()
-      expect(root.querySelector('[data-db-col="1"]')?.textContent).toBe('status')
-      expect(root.querySelector('[data-db-col="2"]')).toBeNull()
+    visibleColumns.value = visibleColumns.value.filter(column => column.name !== 'name')
+    await nextTick()
+    await nextTick()
+    expect(root.querySelector('.db-cell-selected')).toBeNull()
+    expect(root.querySelector('[data-db-col="1"]')?.textContent).toBe('status')
+    expect(root.querySelector('[data-db-col="2"]')).toBeNull()
 
-      const remaining = root.querySelector('[data-db-c="1"]') as HTMLElement
-      stubPoint(remaining)
-      mousedown(remaining)
-      await nextTick()
-      expect(remaining.closest('td')?.className).toContain('db-cell-selected')
-    } finally {
-      resetColumns(key)
-    }
+    const remaining = root.querySelector('[data-db-c="1"]') as HTMLElement
+    stubPoint(remaining)
+    mousedown(remaining)
+    await nextTick()
+    expect(remaining.closest('td')?.className).toContain('db-cell-selected')
   })
 
   it('context menu 内联编辑 → inline editor rendered', async () => {

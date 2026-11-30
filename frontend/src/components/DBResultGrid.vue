@@ -6,18 +6,12 @@
     @mousedown="onGridMousedown"
     @keydown="onGridKeydown"
   >
-    <Teleport :to="columnPickerTarget || 'body'" :disabled="!columnPickerTarget">
-      <div :class="{ 'db-column-picker-fallback': !columnPickerTarget }">
-        <TableColumnPicker :table-key="columnPickerKey" :columns="columnOptions" />
-      </div>
-    </Teleport>
     <el-table
-      :key="tableKey"
       ref="tableRef"
       :data="rows"
       border
       size="small"
-      :height="columnPickerTarget ? '100%' : 'calc(100% - 2rem)'"
+      height="100%"
       style="width: 100%"
       class="db-result-table"
       :empty-text="emptyText"
@@ -45,14 +39,14 @@
       </el-table-column>
 
       <el-table-column
-        v-for="(col, colIdx) in visibleColumns"
+        v-for="(col, colIdx) in columns"
         :key="col.name"
         :prop="col.name"
         :min-width="uiPx(110)"
         show-overflow-tooltip
       >
         <template #header>
-          <div class="db-col-head" :data-db-col="colIdx">{{ colTitle(col) }}</div>
+          <div class="db-col-head" :data-db-col="colIdx">{{ col.title ?? col.name }}</div>
         </template>
         <template #default="{ row, $index }">
           <div class="db-cell-box" :data-db-r="$index" :data-db-c="colIdx">
@@ -108,7 +102,7 @@
       </el-table-column>
 
       <el-table-column
-        v-if="showActionsColumn"
+        v-if="canEdit && showActions"
         :label="actionsLabel"
         :width="uiPx(100)"
         fixed="right"
@@ -200,19 +194,16 @@ import type { QueryResultColumn, ColumnInfo } from '../types/database'
 import { useI18n } from '../i18n'
 import { uiPx } from '../utils/uiScale'
 import { writeClipboard } from '../composables/useClipboardWrite'
-import { useTableColumns } from '../composables/useTableColumns'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import DBCellEditorDialog from './DBCellEditorDialog.vue'
-import TableColumnPicker from './TableColumnPicker.vue'
 
 const { t } = useI18n()
-const { columnIsVisible, refreshColumnLayout } = useTableColumns()
 
-const props = defineProps<{
-  columnPickerTarget?: HTMLElement | null
+const props = withDefaults(defineProps<{
   rows: Record<string, any>[]
-  columns: QueryResultColumn[]
+  columns: (QueryResultColumn & { title?: string })[]
+  showActions?: boolean
   canEdit: boolean
   primaryKeys?: string[]
   tableColumns?: ColumnInfo[]
@@ -221,7 +212,7 @@ const props = defineProps<{
   editLabel?: string
   duplicateLabel?: string
   deleteLabel?: string
-}>()
+}>(), { showActions: true })
 
 const emit = defineEmits<{
   /** A staged, unsaved cell edit changed; payload = number of pending edits. */
@@ -238,8 +229,6 @@ const tableRef = ref<any>(null)
 const cellInputEl = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
 
-const tableKey = computed(() => `edit-${props.canEdit ? 1 : 0}-cols-${props.columns.map(c => c.name).join('|')}`)
-
 // ── 选择模型（Excel 风格多选）──
 // 单击选格、拖动画矩形；行号列点击选整行、拖动选多行；列头点击选整列、
 // 拖动选多列；序号列表头全选。Ctrl 加选（跳跃多块）、Shift 从锚点扩选。
@@ -254,26 +243,9 @@ const selRanges = shallowRef<SelRange[]>([])
 const activeCell = shallowRef<{ r: number; c: number } | null>(null)
 const selAnchor = shallowRef<Anchor | null>(null)
 
-const columnPickerKey = computed(() => 'db:result:' + JSON.stringify(props.columns.map(col => col.name)))
-const columnOptions = computed(() => {
-  const options = props.columns.map((col, index) => ({
-    key: col.name,
-    label: colTitle(col) || col.name,
-    required: index === 0,
-  }))
-  if (props.canEdit) {
-    options.push({ key: 'actions-1', label: props.actionsLabel || t('container.colActions'), required: false })
-  }
-  return options
-})
-const visibleColumns = computed(() =>
-  props.columns.filter((col, index) => index === 0 || columnIsVisible(columnPickerKey.value, col.name)),
-)
-const showActionsColumn = computed(() => props.canEdit && columnIsVisible(columnPickerKey.value, 'actions-1'))
-
 const colIndexByName = computed(() => {
   const m = new Map<string, number>()
-  visibleColumns.value.forEach((c, i) => m.set(c.name, i))
+  props.columns.forEach((c, i) => m.set(c.name, i))
   return m
 })
 
@@ -297,7 +269,7 @@ function normRange(r: SelRange): SelRange {
 }
 /** 整行选区（覆盖当前所有列）。 */
 function fullRowSpan(r1: number, r2: number): SelRange {
-  const last = visibleColumns.value.length - 1
+  const last = props.columns.length - 1
   const rng = { r1, c1: 0, r2, c2: last, fullRow: true, fullCol: false }
   return last >= 0 ? normRange(rng) : rng
 }
@@ -319,7 +291,7 @@ function isActiveCell(rowIndex: number, field: string): boolean {
   const a = activeCell.value
   // 行匹配用下标：el-table 内部 store 的 data 是 ref 深层响应式代理，
   // 插槽 row 是代理对象，与 props.rows 的原始对象 !==。
-  return !!a && a.r === rowIndex && visibleColumns.value[a.c]?.name === field
+  return !!a && a.r === rowIndex && props.columns[a.c]?.name === field
 }
 
 /**
@@ -360,7 +332,7 @@ function hitTest(x: number, y: number): { kind: HitKind; r?: number; c?: number 
 
 function applySelect(kind: HitKind, r: number, c: number, extend: boolean, additive: boolean) {
   const rows = props.rows
-  const cols = visibleColumns.value
+  const cols = props.columns
   const rc = Math.min(Math.max(r, 0), rows.length - 1)
   const cc = Math.min(Math.max(c, 0), cols.length - 1)
 
@@ -428,7 +400,7 @@ function applyDragMove() {
   if (!hit || hit.kind === 'all') return
   const a = selAnchor.value
   const rows = props.rows
-  const cols = visibleColumns.value
+  const cols = props.columns
   const rc = Math.min(Math.max(hit.r ?? 0, 0), rows.length - 1)
   const cc = Math.min(Math.max(hit.c ?? 0, 0), cols.length - 1)
   let range: SelRange
@@ -506,7 +478,7 @@ const ctxKind = ref<HitKind | null>(null)
 
 const activeColName = computed(() => {
   const a = activeCell.value
-  return a ? visibleColumns.value[a.c]?.name ?? '' : ''
+  return a ? props.columns[a.c]?.name ?? '' : ''
 })
 
 /** 当前选区覆盖的所有行下标（去重升序）。 */
@@ -524,7 +496,7 @@ function ctxInlineEdit() {
   cellMenuVisible.value = false
   const a = activeCell.value
   if (!a || !props.canEdit || ctxKind.value === 'cols') return
-  const field = visibleColumns.value[a.c]?.name
+  const field = props.columns[a.c]?.name
   if (field) startEdit(a.r, field)
 }
 
@@ -532,7 +504,7 @@ function ctxOpenEditor() {
   cellMenuVisible.value = false
   const a = activeCell.value
   if (!a || ctxKind.value === 'cols') return
-  const field = visibleColumns.value[a.c]?.name
+  const field = props.columns[a.c]?.name
   if (field) openCellEditor(a.r, field)
 }
 
@@ -542,7 +514,7 @@ function ctxSetNull() {
   cellMenuVisible.value = false
   const a = activeCell.value
   if (!a || !props.canEdit || ctxKind.value !== 'cells') return
-  const field = visibleColumns.value[a.c]?.name
+  const field = props.columns[a.c]?.name
   if (!field || !isNullable(field)) return
   const row = props.rows[a.r]
   stageEdit(row, field, row[field], null)
@@ -552,7 +524,7 @@ function ctxClearValue() {
   cellMenuVisible.value = false
   const a = activeCell.value
   if (!a || !props.canEdit || ctxKind.value !== 'cells') return
-  const field = visibleColumns.value[a.c]?.name
+  const field = props.columns[a.c]?.name
   if (!field) return
   const row = props.rows[a.r]
   stageEdit(row, field, row[field], '')
@@ -619,12 +591,13 @@ function headerCellClassName({ column }: { column: { property?: string } }) {
   return ''
 }
 
-watch([visibleColumns, showActionsColumn], () => {
+const columnOrder = computed(() => JSON.stringify(props.columns.map(column => column.name)))
+watch([columnOrder, () => props.showActions], () => {
   if (editingRowIdx.value !== null) onCellEditCancel()
   onDragEnd()
   clearSelection()
   cellMenuVisible.value = false
-  refreshColumnLayout(tableRef.value)
+  void nextTick(() => tableRef.value?.doLayout())
 }, { flush: 'post' })
 
 /** 选区复制为 TSV（多选区按块拼接），可直接粘贴进 Excel/Numbers 分列。 */
@@ -636,7 +609,7 @@ function copySelectionTsv() {
       const row = props.rows[r]
       if (!row) continue
       const cells: string[] = []
-      for (let c = s.c1; c <= s.c2; c++) cells.push(formatCell(row[visibleColumns.value[c]?.name]))
+      for (let c = s.c1; c <= s.c2; c++) cells.push(formatCell(row[props.columns[c]?.name]))
       lines.push(cells.join('\t'))
     }
     if (lines.length) blocks.push(lines.join('\n'))
@@ -649,13 +622,13 @@ function copySelectionTsv() {
 function copyActiveRow() {
   const a = activeCell.value
   const row = a ? props.rows[a.r] : null
-  if (row) writeClipboard(visibleColumns.value.map(c => formatCell(row[c.name])).join('\t'))
+  if (row) writeClipboard(props.columns.map(c => formatCell(row[c.name])).join('\t'))
   cellMenuVisible.value = false
 }
 
 function copyActiveColumnName() {
   const a = activeCell.value
-  if (a) writeClipboard(visibleColumns.value[a.c]?.name ?? '')
+  if (a) writeClipboard(props.columns[a.c]?.name ?? '')
   cellMenuVisible.value = false
 }
 
@@ -700,11 +673,6 @@ function bumpPending() {
 function findMeta(colName: string) {
   const lower = colName.toLowerCase()
   return props.tableColumns?.find(c => c.name === colName || c.name.toLowerCase() === lower)
-}
-function colTitle(col: QueryResultColumn) {
-  const meta = findMeta(col.name)
-  if (meta?.isPrimary) return `${col.name} 🔑`
-  return col.name
 }
 function isNullable(colName: string) {
   return findMeta(colName)?.nullable ?? true
@@ -952,7 +920,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.db-column-picker-fallback { display: flex; justify-content: flex-end; align-items: center; height: 2rem; }
 .db-result-grid {
   flex: 1;
   min-height: 0;

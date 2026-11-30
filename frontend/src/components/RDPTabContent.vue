@@ -1,31 +1,18 @@
 <template>
-  <div class="rdp-window-host">
-    <div v-if="floating" class="rdp-window-placeholder">
-      <p>{{ t('rdp.floatingActive') }}</p>
-      <button @click="restoreWindow">{{ t('android.restore') }}</button>
-      <button @click="focusWindow">{{ t('android.focusFloating') }}</button>
-    </div>
-    <p v-if="windowNotice" class="rdp-window-notice" role="status">{{ windowNotice }}</p>
-    <Teleport :to="windowTarget || 'body'" :disabled="!floating">
+  <RdpFloatingWindow :placement="desktopWindow">
   <div
     ref="container"
     class="rdp-tab-content"
-    :class="{ 'rdp-window-page': windowKind === 'page' }"
-    :style="windowStyle"
     tabindex="0"
     :data-remote-keyboard="(keyboardFocused && status === 'connected') || mobileKbOpen ? 'true' : undefined"
-    @pointerdown.capture="unlockAudio"
-    @keydown.capture="unlockAudio"
+    @pointerdown.capture="audio.unlock"
+    @keydown.capture="audio.unlock"
     @keydown="onKeyDown"
     @keyup="onKeyUp"
-    @paste="onPaste"
+    @paste="clipboard.onPaste"
     @focusout="onFocusOut"
     @focusin="onFocusIn"
   >
-    <template v-if="windowKind === 'page'">
-      <div class="rdp-window-drag" @pointerdown="dragWindow($event)" />
-      <div class="rdp-window-resize" @pointerdown="dragWindow($event, true)" />
-    </template>
     <!-- Connecting state -->
     <div v-if="status === 'connecting'" class="rdp-overlay">
       <el-icon class="is-loading" :size="'2rem'"><Loader /></el-icon>
@@ -67,12 +54,12 @@
       />
     </div>
 
-    <button v-if="audioEnabled && audioBlocked && status === 'connected'" class="rdp-audio-enable" @click="unlockAudio">{{ t('rdp.enableAudio') }}</button>
+    <RdpAudioButton v-if="audioEnabled && audioBlocked && status === 'connected'" unlock @activate="audio.unlock" />
 
     <RdpFloatingKeyboard v-if="floatingKeyboardOpen && !floating" :disabled="status !== 'connected'" @send="sendQuickKeys" @release="onFocusOut" @close="floatingKeyboardOpen = false" />
 
     <RdpFilesPanel v-if="browserFilesEnabled" v-show="filesOpen && !floating" :ready="status === 'connected' && fileChannelReady" :connected="status === 'connected'" :tasks="browserFileTasks" :remote="remoteFileOffers" :error="browserFilesError"
-      @close="filesOpen = false" @release="onFocusOut" @select="selectBrowserFiles" @download="downloadBrowserFiles" @cancel="id => browserFiles.cancel(id)" @retry="retryBrowserFile" @clear="browserFiles.clearFinished()" />
+      @close="filesOpen = false" @release="onFocusOut" @select="selectBrowserFiles" @download="downloadBrowserFiles" @cancel="clipboard.cancelBrowserFile" @retry="retryBrowserFile" @clear="clipboard.clearBrowserFiles" />
 
     <DisplayPerformanceOverlay v-if="showPerformance && status === 'connected'" :key="windowKind + String(canvasGeneration)" :read="readPerformance" />
 
@@ -113,13 +100,10 @@
       <RdpKeysMenu :disabled="status !== 'connected'" :open="floatingKeyboardOpen" @toggle="toggleFloatingKeyboard" />
       <RdpDevicesMenu :microphone="microphoneEnabled" :camera="cameraEnabled" :busy="captureBusy" :disabled="status !== 'connected'" :error="captureError" @toggle="toggleCapture" />
       <RdpFilesButton v-if="browserFilesEnabled" :open="filesOpen" :disabled="status !== 'connected'" :count="browserFileCount" @toggle="filesOpen = !filesOpen" />
-      <button class="rdp-audio-toggle" role="switch" :aria-checked="audioEnabled" :aria-label="t('rdp.audioPlayback')" :title="t(audioEnabled ? 'rdp.disableAudio' : 'rdp.enableAudio')" :disabled="status !== 'connected'" @click="toggleAudio">
-        <component :is="audioEnabled ? Volume2 : VolumeX" :size="16" />
-      </button>
+      <RdpAudioButton :enabled="audioEnabled" :disabled="status !== 'connected'" @activate="audio.toggle" />
       <span class="rdp-status-spacer" />
       <DisplayPerformanceSwitch :enabled="showPerformance" @toggle="togglePerformance(); focusDesktop()" />
-      <button class="rdp-window-btn" :disabled="openingWindow || status !== 'connected'" :title="t('android.floating')" :aria-label="t('android.floating')" @click="openFloatingWindow"><PictureInPicture2 :size="16" /></button>
-      <button class="rdp-window-btn" :disabled="status !== 'connected'" :title="t('android.detachedWindow')" :aria-label="t('android.detachedWindow')" @click="openDetachedWindow"><ExternalLink :size="16" /></button>
+      <RdpWindowButtons :placement="desktopWindow" :disabled="status !== 'connected'" @before-open="prepareWindow" />
       <RemoteDesktopKeysMenu :disabled="status !== 'connected'" @send="onSendKeys" @closed="focusDesktop" />
       <button class="rdp-fullscreen-btn" @click="toggleFullscreen">{{ t('remoteDesktop.fullscreen') }}</button>
     </div>
@@ -164,9 +148,7 @@
       <!-- Keep the toolbar order identical to the status bar: resolution, zoom, quality. -->
       <template #after-zoom>
         <DisplayPerformanceSwitch :enabled="showPerformance" @toggle="togglePerformance(); focusDesktop()" />
-        <button class="rdp-audio-toggle" role="switch" :aria-checked="audioEnabled" :aria-label="t('rdp.audioPlayback')" :title="t(audioEnabled ? 'rdp.disableAudio' : 'rdp.enableAudio')" :disabled="status !== 'connected'" @click="toggleAudio">
-          <component :is="audioEnabled ? Volume2 : VolumeX" :size="16" />
-        </button>
+        <RdpAudioButton :enabled="audioEnabled" :disabled="status !== 'connected'" @activate="audio.toggle" />
         <RdpKeysMenu :disabled="status !== 'connected'" :open="floatingKeyboardOpen" @toggle="toggleFloatingKeyboard" />
         <RdpDevicesMenu :microphone="microphoneEnabled" :camera="cameraEnabled" :busy="captureBusy" :disabled="status !== 'connected'" :error="captureError" @toggle="toggleCapture" />
         <RdpFilesButton v-if="browserFilesEnabled" :open="filesOpen" :disabled="status !== 'connected'" :count="browserFileCount" @toggle="filesOpen = !filesOpen" />
@@ -206,15 +188,17 @@
       @special="onMobileSpecial"
     />
   </div>
-    </Teleport>
-  </div>
+  </RdpFloatingWindow>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick } from 'vue'
 import { useFloatingWindow } from '../android/useFloatingWindow'
-import { Loader, PictureInPicture2, ExternalLink, Volume2, VolumeX } from '@lucide/vue'
-import { RdpAudioPlayer } from '../utils/rdpAudio'
+import { Loader } from '@lucide/vue'
+import { useRdpAudio } from '../rdp/useRdpAudio'
+import RdpAudioButton from '../rdp/RdpAudioButton.vue'
+import RdpFloatingWindow from '../rdp/RdpFloatingWindow.vue'
+import RdpWindowButtons from '../rdp/RdpWindowButtons.vue'
 import DisplayPerformanceOverlay from './DisplayPerformanceOverlay.vue'
 import DisplayPerformanceSwitch from './DisplayPerformanceSwitch.vue'
 import { useDisplayPerformance } from '../composables/useDisplayPerformance'
@@ -228,24 +212,16 @@ import RdpKeysMenu from './RdpKeysMenu.vue'
 import RdpDevicesMenu from './RdpDevicesMenu.vue'
 import RdpFilesButton from './RdpFilesButton.vue'
 import RdpFilesPanel from './RdpFilesPanel.vue'
-import { RdpBrowserFiles, saveRdpBlob, type FileTask, type RemoteOffer } from '../utils/rdpBrowserFiles'
-import { isWebServerMode } from '../services/webSftpBridge'
+import { useRdpClipboard } from '../rdp/useRdpClipboard'
 import { RdpCapture, type CaptureKind } from '../utils/rdpCapture'
 import { rdpKeyChord } from '../utils/rdpKeys'
 import { useI18n } from '../i18n'
 import type { ConnectionConfig } from '../types/session'
-import { CreateSession, CloseSession, FrontendLog, ClipboardGetFiles, ClipboardReadFileChunkByID,
-  ClipboardBeginFileTransfer, ClipboardWriteFileChunk, ClipboardFinishFileTransfer,
-  ClipboardAbortFileTransfer, SetRDPKeyboardCapture } from '../../bindings/github.com/ys-ll/uniterm/app'
+import { CreateSession, CloseSession, FrontendLog, SetRDPKeyboardCapture } from '../../bindings/github.com/ys-ll/uniterm/app'
 import { backendErrorText, backendErrorTextOf } from '../utils/backendError'
 import { Events } from '@wailsio/runtime'
 import { usePanelStore } from '../stores/panelStore'
-import { writeClipboard, readClipboardText } from '../composables/useClipboardWrite'
-import { normalizeClipboardImage, pasteImage, readClipboardImage, writeClipboardImage } from '../utils/rdpClipboardImage'
-import type { RdpClipboardContent } from '../utils/rdpClipboard'
 import { useConnectionStore } from '../stores/connectionStore'
-import { RdpClipboardSync, RdpInputQueue } from '../utils/rdpClipboard'
-import { RdpFileTransfer } from '../utils/rdpFileTransfer'
 import { adaptiveRdpSize, rdpPointerPosition, rdpResizeRequests } from '../utils/rdpGeometry'
 import type { RdpDesktopSize } from '../utils/rdpGeometry'
 import { XrdpScaleRefresh } from '../utils/xrdpScaleRefresh'
@@ -323,15 +299,16 @@ const canvasEl = ref<HTMLCanvasElement | null>(null)
 const displayPixelRatio = ref(window.devicePixelRatio || 1)
 const framebufferSize = ref<RdpDesktopSize | null>(null)
 const viewportSize = ref<RdpDesktopSize>({ width: 0, height: 0 })
-const { kind: windowKind, target: windowTarget, opening: openingWindow, notice: windowNotice,
-  floating, style: windowStyle, open: openWindowPiP, openWindow: openPopup,
-  restore: restoreWindow, focus: focusWindow, drag: dragWindow } = useFloatingWindow(
+const desktopWindow = useFloatingWindow(
   container, () => nextTick(focusDesktop),
   () => framebufferSize.value ?? { width: 1280, height: 720 }, 'RDP · uniTerm',
 )
-function prepareWindow() { onFocusOut(); floatingKeyboardOpen.value = false; filesOpen.value = false }
-function openFloatingWindow() { prepareWindow(); void openWindowPiP() }
-function openDetachedWindow() { prepareWindow(); openPopup(t('android.popupBlocked')) }
+const { kind: windowKind, floating, restore: restoreWindow } = desktopWindow
+function prepareWindow() {
+  onFocusOut()
+  floatingKeyboardOpen.value = false
+  filesOpen.value = false
+}
 function ownerDocument() { return container.value?.ownerDocument ?? document }
 function ownerWindow() { return ownerDocument().defaultView ?? window }
 const scaleCanvas = computed(() => {
@@ -358,8 +335,8 @@ const canvasStyle = computed<import('vue').CSSProperties | undefined>(() => {
   }
 })
 
-const audioEnabled = ref(true)
-const audioBlocked = ref(false)
+const audio = useRdpAudio(canvasEl, error => rdpLog(`audio playback: ${describeError(error)}`))
+const { enabled: audioEnabled, blocked: audioBlocked } = audio
 const microphoneEnabled = ref(false), cameraEnabled = ref(false), captureBusy = ref(false), captureError = ref('')
 const capture = new RdpCapture(() => {
   microphoneEnabled.value = capture.enabled('microphone')
@@ -379,14 +356,6 @@ async function toggleCapture(kind: CaptureKind) {
     captureError.value = t(error instanceof Error && error.message === 'HTTPS_REQUIRED' ? 'rdp.deviceHttps' : 'rdp.deviceFailed')
     rdpLog(`capture permission: ${describeError(error)}`)
   } finally { captureBusy.value = false }
-}
-let audioPlayer: RdpAudioPlayer | null = null
-function unlockAudio() { if (audioEnabled.value) audioPlayer?.unlock() }
-function toggleAudio() {
-  audioEnabled.value = !audioEnabled.value
-  audioPlayer?.setEnabled(audioEnabled.value)
-  audioBlocked.value = false
-  if (audioEnabled.value) audioPlayer?.unlock()
 }
 
 const CONNECT_TIMEOUT = 30_000
@@ -507,30 +476,17 @@ let avcFallbackAttempted = false
 let workerFallbackAttempted = false
 let canvasFallbackAttempted = false
 const canvasGeneration = ref(0)
-let clipboardSync: RdpClipboardSync | null = null
-let fileTransfer: RdpFileTransfer | null = null
-const browserFilesEnabled = ref(false), filesOpen = ref(false), fileChannelReady = ref(false), browserFilesError = ref('')
-const browserFileTasks = ref<FileTask[]>([]), remoteFileOffers = ref<RemoteOffer[]>([])
-const browserFiles = new RdpBrowserFiles(() => {
-  browserFileTasks.value = browserFiles.tasks.map(t => ({ ...t }))
-  remoteFileOffers.value = browserFiles.remote
-}, saveRdpBlob)
-const browserFileCount = computed(() => browserFileTasks.value.filter(t => ['preparing', 'ready', 'queued', 'transferring'].includes(t.state)).length || remoteFileOffers.value.length)
-async function selectBrowserFiles(files: File[]) {
-  browserFilesError.value = ''
-  try { await browserFiles.select(files) } catch (e) { browserFilesError.value = e instanceof Error ? e.message : 'failed' }
-}
-function downloadBrowserFiles(indices: number[]) {
-  browserFilesError.value = ''
-  try { browserFiles.download(indices) } catch { browserFilesError.value = 'tooMany' }
-}
-async function retryBrowserFile(id: string) {
-  browserFilesError.value = ''
-  try { await browserFiles.retry(id) } catch (e) { browserFilesError.value = e instanceof Error ? e.message : 'failed' }
-}
-let clipboardAck: { resolve: () => void; reject: (error: Error) => void } | null = null
-const inputQueue = new RdpInputQueue(error => rdpLog(`input/clipboard failed: ${describeError(error)}`))
-
+const clipboard = useRdpClipboard(
+  () => status.value === 'connected',
+  () => {
+    const doc = ownerDocument()
+    return doc.hasFocus() && !!container.value?.contains(doc.activeElement)
+  },
+  rdpLog,
+  describeError,
+)
+const { browserFilesEnabled, filesOpen, fileChannelReady, browserFilesError, browserFileTasks,
+  remoteFileOffers, browserFileCount, selectBrowserFiles, downloadBrowserFiles, retryBrowserFile } = clipboard
 function clearConnectTimer() {
   if (connectTimer !== null) {
     clearTimeout(connectTimer)
@@ -582,6 +538,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   if (clientGeneration === 0) activeSecurityMode = resolveSecurityMode(props.config)
   started = true
   const generation = ++clientGeneration
+  const isCurrent = () => generation === clientGeneration
   status.value = 'connecting'
   errorMessage.value = ''
   canvasObserver?.disconnect()
@@ -600,7 +557,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     canvasGeneration.value++
     await nextTick()
     if (canvasEl.value) canvasObserver?.observe(canvasEl.value, { attributes: true, attributeFilter: ['width', 'height'] })
-    browserFilesEnabled.value = await isWebServerMode()
+    await clipboard.prepare(isCurrent)
     const mod = await loadWasm()
     if (generation !== clientGeneration) return
     const { username, domain } = splitDomainUser(effectiveUser.value, props.config)
@@ -629,33 +586,9 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
       .desktopSize(new mod.DesktopSize(size.width, size.height))
       .renderCanvas(canvasEl.value)
     if (domain) builder.serverDomain(domain)
-    audioPlayer?.dispose()
-    const player = new RdpAudioPlayer(blocked => { if (generation === clientGeneration) audioBlocked.value = blocked })
-    player.setEnabled(audioEnabled.value)
-    audioPlayer = player
-    player.unlock()
-    player.onStats(() => {
-      if (generation === clientGeneration && canvasEl.value) canvasEl.value.dataset.rdpAudioStats = JSON.stringify(player.getStats())
-    })
-    if (mod.isWorker) {
-      const audioPort = await player.createInputPort()
-      if (generation !== clientGeneration) { audioPort?.close(); player.dispose(); return }
-      if (audioPort) builder.extension(new mod.Extension('audio_port', audioPort))
-    }
-    let nextAudioStats = 0
-    builder.extension(new mod.Extension('audio_callback', (kind: string, data: Uint8Array | number, rate?: number, channels?: number, bits?: number) => {
-      if (generation !== clientGeneration) return
-      try {
-        if (kind === 'pcm' && data instanceof Uint8Array) player.pcm(data, rate!, channels!, bits!)
-        else if (kind === 'volume' && typeof data === 'number') player.setVolume(data, rate!)
-        else if (kind === 'close') player.end()
-        // Playback diagnostics, including the local sound switch.
-        if (canvasEl.value && (performance.now() >= nextAudioStats || kind === 'close')) {
-          canvasEl.value.dataset.rdpAudioStats = JSON.stringify(player.getStats())
-          nextAudioStats = performance.now() + 1000
-        }
-      } catch (error) { rdpLog(`audio playback: ${describeError(error)}`) }
-    }))
+    const addExtension = (name: string, value: unknown) => builder.extension(new mod.Extension(name, value))
+    await audio.configure(addExtension, Boolean(mod.isWorker), isCurrent)
+    if (!isCurrent()) return
     builder.extension(new mod.Extension('microphone_enabled', capture.enabled('microphone')))
     builder.extension(new mod.Extension('camera_enabled', capture.enabled('camera')))
     builder.extension(new mod.Extension('graphics_pipeline', activeGraphicsMode.value === 'gfx'))
@@ -691,43 +624,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     if (isAdaptive()) builder.extension(new mod.Extension('display_control', true))
     builder.setCursorStyleCallback(onCursorStyle)
     builder.setCursorStyleCallbackContext(null)
-    builder.remoteClipboardChangedCallback((data: any) => {
-      if (generation === clientGeneration) onRemoteClipboard(data)
-      else data?.free?.()
-    })
-    builder.forceClipboardUpdateCallback(() => {
-      if (generation !== clientGeneration) return
-      clipboardSync?.requestFormatList().then(() => { if (generation === clientGeneration) fileChannelReady.value = true }).catch(error => rdpLog(`clipboard initialization failed: ${describeError(error)}`))
-    })
-    builder.extension(new mod.Extension('format_list_response_callback', (ok: boolean) => {
-      if (generation !== clientGeneration) return
-      if (ok) clipboardAck?.resolve()
-      else clipboardAck?.reject(new Error('Remote rejected clipboard formats'))
-    }))
-    builder.extension(new mod.Extension('file_contents_request_callback', (request: any) => {
-      if (generation === clientGeneration) fileTransfer?.onRequest(request)
-    }))
-    builder.extension(new mod.Extension('file_contents_response_callback', (response: any) => {
-      if (generation === clientGeneration) fileTransfer?.onResponse(response)
-    }))
-    builder.extension(new mod.Extension('lock_callback', (id: number) => {
-      if (generation === clientGeneration) fileTransfer?.lock(id)
-    }))
-    builder.extension(new mod.Extension('unlock_callback', (id: number) => {
-      if (generation === clientGeneration) fileTransfer?.unlock(id)
-    }))
-    builder.extension(new mod.Extension('locks_expired_callback', (ids: number[]) => {
-      if (generation === clientGeneration) ids.forEach(id => fileTransfer?.unlock(id))
-    }))
-    builder.extension(new mod.Extension('files_available_callback', (files: any[], clipDataId?: number) => {
-      if (generation !== clientGeneration) return
-      if (browserFilesEnabled.value) { clipboardSync?.invalidateLocal(); browserFiles.offerRemote(files, clipDataId); return }
-      const transfer = fileTransfer
-      if (!transfer) return
-      transfer.cancelDownload()
-      clipboardSync?.receiveFiles(() => transfer.download(files, clipDataId))
-        .catch(error => rdpLog(`remote file copy failed: ${describeError(error)}`))
-    }))
+    clipboard.configure(builder, addExtension, isCurrent)
 
     const connectedSession = await builder.connect()
     if (generation !== clientGeneration) {
@@ -740,57 +637,9 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
       if (generation !== clientGeneration || session !== connectedSession) throw new Error('Capture session ended')
       return connectedSession.invokeExtension(new mod.Extension(name, value))
     })
-    clipboardSync = new RdpClipboardSync({
-      read: async () => {
-        if (browserFilesEnabled.value) {
-          if (browserFiles.armed) { const files = browserFiles.localFiles(); return files.length ? { kind: 'files', files } : null }
-          if (browserFiles.remoteActive) return null
-        }
-        // CF_HDROP takes precedence: Explorer may also expose a text path.
-        const files = await ClipboardGetFiles()
-        if (files.length) return { kind: 'files', files }
-        const png = await readClipboardImage()
-        if (png) return { kind: 'image', png }
-        const text = await readClipboardText()
-        return text ? { kind: 'text', text } : null
-      },
-      publish: content => advertiseClipboard(connectedSession, async () => {
-        if (content.kind === 'files') {
-          fileTransfer?.setLocalFiles(content.files)
-          await connectedSession.invokeExtension(new mod.Extension('initiate_file_copy', content.files))
-        } else {
-          fileTransfer?.setLocalFiles([])
-          const data = new mod.ClipboardData()
-          try {
-            if (content.kind === 'image') data.addBinary('image/png', content.png)
-            else data.addText('text/plain', content.text)
-            await connectedSession.onClipboardPaste(data)
-          } finally { data.free() }
-        }
-      }),
-      writeText: writeClipboard,
-      writeImage: writeClipboardImage,
-    })
-    fileTransfer = new RdpFileTransfer({
-      invoke: (name, value) => connectedSession.invokeExtension(new mod.Extension(name, value)),
-      readChunk: ClipboardReadFileChunkByID,
-      readBytes: browserFilesEnabled.value ? (id, offset, size) => browserFiles.readBytes(id, offset, size) : undefined,
-      served: browserFilesEnabled.value ? (file, offset, size) => browserFiles.served(file, offset, size) : undefined,
-      getFiles: ClipboardGetFiles,
-      begin: ClipboardBeginFileTransfer,
-      writeChunk: ClipboardWriteFileChunk,
-      finish: ClipboardFinishFileTransfer,
-      abort: ClipboardAbortFileTransfer,
-      log: rdpLog,
-    })
-    if (browserFilesEnabled.value) browserFiles.attach(fileTransfer, async () => {
-      if (!clipboardSync || !fileChannelReady.value) throw new Error('Clipboard not ready')
-      clipboardSync.invalidateLocal()
-      await clipboardSync.sync()
-    })
+    clipboard.attach(connectedSession, mod)
     status.value = 'connected'
     clearConnectTimer()
-    startClipboardPoll()
     container.value?.focus()
 
     // run() resolves when the session terminates (cleanly or not).
@@ -847,7 +696,6 @@ function runEnded(reason: string, isError = false) {
   }
   if (retryWithSecurityFallback(reason)) return
   onFocusOut()
-  stopClipboardPoll()
   clearResizeProbe()
   pressedMouseButtons.clear()
   if (isError) rdpLog(`session failed: ${reason || '(unknown)'}`)
@@ -868,13 +716,11 @@ function teardownClient(preserveCapture = false) {
   fallbackPerformance = undefined
   if (preserveCapture) capture.stopBridge()
   else capture.stopAll()
-  audioPlayer?.dispose()
-  audioPlayer = null
-  audioBlocked.value = false
+  audio.dispose()
   onFocusOut()
   ++clientGeneration
   clearConnectTimer()
-  stopClipboardPoll()
+  clipboard.dispose()
   clearResizeProbe()
   clearScaleSync()
   pressedMouseButtons.clear()
@@ -1004,7 +850,7 @@ function onReconnectEvent(e: Event) {
   if (panelId && panelId === props.panelId) retryConnection()
 }
 
-// ── Cursor / clipboard callbacks ──
+// ── Cursor callback ──
 
 function onCursorStyle(kind: string, data: string | undefined, hotspotX: number | undefined, hotspotY: number | undefined) {
   const canvas = canvasEl.value
@@ -1016,69 +862,6 @@ function onCursorStyle(kind: string, data: string | undefined, hotspotX: number 
     const hy = typeof hotspotY === 'number' ? hotspotY : 0
     canvas.style.cursor = `url(${data}) ${hx} ${hy}, default`
   }
-}
-
-function onRemoteClipboard(clipboardData: any) {
-  let items: any[] = []
-  try {
-    items = clipboardData?.items?.() ?? []
-    const image = items.find(item => item.mimeType() === 'image/png')
-    if (image) {
-      const png = image.value()
-      if (png instanceof Uint8Array) {
-        if (browserFilesEnabled.value) browserFiles.remoteText()
-        fileTransfer?.cancelDownload()
-        clipboardSync?.receiveImage(png).catch(error => rdpLog(`remote image clipboard write failed: ${describeError(error)}`))
-        return
-      }
-    }
-    for (const item of items) {
-      if (item.mimeType() === 'text/plain') {
-        const value = item.value()
-        if (typeof value === 'string') {
-          if (browserFilesEnabled.value) browserFiles.remoteText()
-          fileTransfer?.cancelDownload()
-          clipboardSync?.receiveText(value).catch(error => rdpLog(`remote clipboard write failed: ${describeError(error)}`))
-        }
-        break
-      }
-    }
-  } catch (e) {
-    rdpLog(`clipboard read failed: ${String(e)}`)
-  } finally {
-    for (const item of items) item.free?.()
-    clipboardData?.free?.()
-  }
-}
-
-function onPaste(e: ClipboardEvent) {
-  if (!session || !wasmModule) return
-  const image = pasteImage(e.clipboardData)
-  const text = e.clipboardData?.getData('text')
-  if (!image && !text) return
-  e.preventDefault()
-  const target = session
-  const mod = wasmModule
-  inputQueue.enqueue(async () => {
-    if (session !== target) return
-    let content: string | RdpClipboardContent | undefined = text
-    if (image) {
-      // Explorer file copies may also expose image MIME data. Keep file-copy
-      // semantics when the native clipboard explicitly contains file paths.
-      const files = await ClipboardGetFiles()
-      content = files.length ? { kind: 'files', files } : { kind: 'image', png: await normalizeClipboardImage(image) }
-    }
-    if (session !== target) return
-    await syncLocalClipboardNow(content)
-    if (session !== target) return
-    // Paste only after a successful advertisement, never stale clipboard data
-    // after a rejected image or into a newly connected session.
-    const tx = new mod.InputTransaction()
-    for (const [code, down] of [[0x1d, true], [0x2f, true], [0x2f, false], [0x1d, false]] as const) {
-      tx.addEvent(down ? mod.DeviceEvent.keyPressed(code) : mod.DeviceEvent.keyReleased(code))
-    }
-    target.applyInputs(tx)
-  })
 }
 
 // ── Input ──
@@ -1140,10 +923,7 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 function queueKey(scancode: number, down: boolean, repeat: boolean, ctrl: boolean, meta: boolean, shift: boolean) {
-  if (down && !repeat && isRdpPasteKey(scancode, ctrl, meta, shift)) {
-    inputQueue.enqueue(() => syncLocalClipboardNow())
-  }
-  inputQueue.enqueue(() => sendScancode(scancode, down))
+  clipboard.queueInput(() => sendScancode(scancode, down), down && !repeat && isRdpPasteKey(scancode, ctrl, meta, shift))
 }
 
 // Combos the local OS reserves before they can reach the webview
@@ -1226,7 +1006,7 @@ function onFocusOut() {
     queueRemoteKeyboardChange(() => SetRDPKeyboardCapture(sessionID, captureID, false))
       .catch(error => rdpLog(`keyboard release failed: ${describeError(error)}`))
   }
-  inputQueue.clear()
+  clipboard.clearInput()
   pressedMouseButtons.clear()
   // Prevent stuck keys when focus leaves the canvas mid-press.
   if (session) {
@@ -1360,7 +1140,7 @@ function onMobileText(chars: string) {
     if (!key) {
       // No scancode for this character (CJK etc.) — the WASM engine exposes
       // a Unicode input channel, so send it there instead of dropping it.
-      inputQueue.enqueue(() => sendUnicodeChar(ch))
+      clipboard.queueInput(() => sendUnicodeChar(ch))
       continue
     }
     if (key.shift) queueKey(KEY_SCANCODES.ShiftLeft, true, false, false, false, false)
@@ -1450,62 +1230,6 @@ async function toggleFullscreen() {
 
 function onFullscreenEvent(event: Event) {
   if ((event as CustomEvent<{ panelId: string }>).detail?.panelId === props.panelId) void toggleFullscreen()
-}
-
-// ── Local clipboard push (mstsc-style) ──
-// The webview has no clipboard-change event, so poll the local clipboard
-// while the session is live and push it to the remote whenever it changes.
-// By the time the user presses Ctrl+V in the remote app the content is
-// already there — no paste-time race.
-let clipPollTimer: ReturnType<typeof setInterval> | null = null
-
-async function syncLocalClipboardNow(content?: string | RdpClipboardContent): Promise<void> {
-  if (content !== undefined && browserFilesEnabled.value) browserFiles.remoteText()
-  if (status.value === 'connected') await clipboardSync?.sync(false, content)
-}
-
-async function advertiseClipboard(target: any, send: () => Promise<void>): Promise<void> {
-  if (session !== target) return
-  // onClipboardPaste only queues a Rust event. Its promise does NOT mean
-  // the remote has accepted the formats. Wait for the CLIPRDR response.
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let acknowledgement: typeof clipboardAck = null
-  const accepted = new Promise<void>((resolve, reject) => {
-    acknowledgement = { resolve, reject }
-    clipboardAck = acknowledgement
-    timer = setTimeout(() => reject(new Error('Clipboard format acknowledgement timed out')), 5000)
-  })
-  try {
-    await Promise.all([send(), accepted])
-  } finally {
-    clearTimeout(timer)
-    if (clipboardAck === acknowledgement) clipboardAck = null
-  }
-}
-
-function startClipboardPoll() {
-  if (clipPollTimer !== null) clearInterval(clipPollTimer)
-  clipPollTimer = setInterval(() => {
-    // Hidden tabs must not replace the clipboard of another remote session.
-    if (!ownerDocument().hasFocus() || !container.value?.contains(ownerDocument().activeElement)) return
-    syncLocalClipboardNow().catch(error => rdpLog(`local clipboard sync failed: ${describeError(error)}`))
-  }, 1000)
-}
-
-function stopClipboardPoll() {
-  fileChannelReady.value = false
-  browserFiles.detach()
-  if (clipPollTimer !== null) {
-    clearInterval(clipPollTimer)
-    clipPollTimer = null
-  }
-  clipboardSync?.dispose()
-  clipboardSync = null
-  clipboardAck?.reject(new Error('RDP session closed'))
-  clipboardAck = null
-  fileTransfer?.dispose()
-  fileTransfer = null
-  inputQueue.clear()
 }
 
 // ── Adaptive resolution ──
@@ -1958,27 +1682,6 @@ watch(activeResolution, (mode) => {
 </script>
 
 <style scoped>
-.rdp-window-host { width: 100%; height: 100%; position: relative; }
-.rdp-window-placeholder { height: 100%; display: flex; flex-direction: column; gap: 12px; align-items: center; justify-content: center; color: var(--text-primary); }
-.rdp-window-placeholder button { padding: 8px 16px; border-radius: var(--radius-sm); background: var(--bg-elevated); color: var(--text-primary); border: 1px solid var(--border-default); cursor: pointer; }
-.rdp-window-notice { position: absolute; bottom: 32px; left: 12px; z-index: 20; color: var(--error); }
-.rdp-window-btn { display: flex; padding: 3px; background: transparent; color: var(--text-muted); border: 0; cursor: pointer; }
-.rdp-window-btn:hover { color: var(--text-primary); background: var(--bg-hover); }
-.rdp-window-page { position: fixed !important; z-index: 2500; box-shadow: 0 8px 32px #0005; }
-.rdp-window-drag { position: absolute; top: 0; left: 0; right: 0; height: 8px; z-index: 30; cursor: move; }
-.rdp-window-resize { position: absolute; bottom: 0; right: 0; width: 12px; height: 12px; z-index: 30; cursor: nwse-resize; }
-
-.rdp-audio-toggle { display: inline-flex; align-items: center; justify-content: center; padding: 3px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text-muted); cursor: pointer; }
-.rdp-audio-toggle[aria-checked="true"] { color: var(--el-color-primary); }
-.rdp-audio-toggle:hover { background: var(--bg-hover); }
-.rdp-audio-toggle:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
-.rdp-audio-toggle:disabled { opacity: .5; cursor: not-allowed; }
-.rdp-audio-enable {
-  position: absolute; top: 12px; right: 12px; z-index: 5;
-  padding: 8px 12px; border: 1px solid var(--el-border-color);
-  border-radius: 6px; background: var(--el-bg-color); color: var(--el-text-color-primary); cursor: pointer;
-}
-
 .rdp-tab-content {
   display: flex;
   flex-direction: column;
