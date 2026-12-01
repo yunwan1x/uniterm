@@ -20,7 +20,7 @@ need a Rust compiler. `Dockerfile` copies `vendor/` before `npm ci`.
 
 ## Changes
 
-Version `0.5.6-uniterm.27` integrates security-exchange diagnostics and late licensing during activation and reconnect from `ys-ll/IronRDP` through `e7b1cf671771d0c8a86cf0befe841a0ee3f1f9cb`. It retains the fork’s worker renderer, clipboard formats and socket observer. The production build uses the production-wasm profile and Binaryen wasm-opt (version 125).
+Version `0.5.6-uniterm.28` adds the RDP Pause key sequence for the floating keyboard. Version `0.5.6-uniterm.27` integrates security-exchange diagnostics and late licensing during activation and reconnect from `ys-ll/IronRDP` through `e7b1cf671771d0c8a86cf0befe841a0ee3f1f9cb`. It retains the fork’s worker renderer, clipboard formats and socket observer. The production build uses the production-wasm profile and Binaryen wasm-opt (version 125).
 
 Version `0.5.3-uniterm.26` adds a per-proxy socket observer to the generated JavaScript bindings for main-thread receive counters. It uses the same WASM binary as `0.5.3-uniterm.25`.
 

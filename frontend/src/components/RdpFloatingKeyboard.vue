@@ -22,15 +22,22 @@
       </header>
       <div v-if="expanded" class="keyboard-body">
         <div class="keyboard-shortcuts"><button v-for="key in FLOATING_SHORTCUTS" :key="key.label" class="keycap shortcut" :disabled="disabled" @click="shortcut(key.codes)">{{ key.label }}</button></div>
-        <div class="keyboard-layout">
-          <div v-for="(row, rowIndex) in KEYBOARD_ROWS" :key="rowIndex" class="keyboard-row">
-            <button v-for="(key, index) in row" :key="index" class="keycap" :style="{ flexGrow: key.grow || 1 }"
-              :class="{ selected: modifiers[key.code as Modifier], locked: modifiers[key.code as Modifier] === 'locked' }" :disabled="disabled"
-              :aria-label="key.label" :aria-pressed="isModifier(key.code) ? !!modifiers[key.code as Modifier] : undefined"
-              :title="isModifier(key.code) ? t('rdp.keyboardModifierHint') : key.code"
-              @pointerdown="startHold($event, key.code)" @pointerup="finishHold" @pointercancel="cancelHold" @pointerleave="cancelHold" @click="press(key.code)">
-              {{ key.label }}<Lock v-if="modifiers[key.code as Modifier] === 'locked'" :size="10" />
-            </button>
+        <div class="keyboard-layout" :class="{ shifted: shiftActive }">
+          <div v-for="section in KEYBOARD_SECTIONS" :key="section.name" class="keyboard-section"
+            :style="{ gridTemplateColumns: `repeat(${section.columns}, minmax(0, 1fr))` }">
+            <template v-for="(row, rowIndex) in section.rows" :key="rowIndex">
+              <button v-for="key in row" :key="key.code" class="keycap"
+                :style="{ gridColumn: `${key.column || 'auto'} / span ${key.columns || section.keyColumns}`, gridRow: `${rowIndex + 1} / span ${key.rows || 1}` }"
+                :class="{ selected: modifiers[key.code as Modifier], locked: modifiers[key.code as Modifier] === 'locked' }" :disabled="disabled"
+                :aria-label="key.name || (key.shifted ? `${key.label} ${key.shifted}` : key.label)"
+                :aria-pressed="isModifier(key.code) ? !!modifiers[key.code as Modifier] : undefined"
+                :title="isModifier(key.code) ? t('rdp.keyboardModifierHint') : key.name || (key.shifted ? `${key.label} ${key.shifted}` : key.label)"
+                @pointerdown="startHold($event, key.code)" @pointerup="finishHold" @pointercancel="cancelHold" @pointerleave="cancelHold" @click="press(key.code)">
+                <span v-if="key.shifted" class="key-legends"><span class="key-shifted">{{ key.shifted }}</span><span class="key-base">{{ key.label }}</span></span>
+                <template v-else>{{ key.label }}</template>
+                <Lock v-if="modifiers[key.code as Modifier] === 'locked'" :size="10" />
+              </button>
+            </template>
           </div>
         </div>
         <footer>{{ t('rdp.keyboardModifierHint') }}</footer>
@@ -40,10 +47,10 @@
   </Teleport>
 </template>
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch } from 'vue'
+import { computed, ref, shallowRef, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch } from 'vue'
 import { Keyboard, GripVertical, ChevronUp, ChevronDown, X, Lock } from '@lucide/vue'
 import { useI18n } from '../i18n'
-import { MODIFIERS, KEYBOARD_ROWS, FLOATING_SHORTCUTS, toggleModifier, consumeKey, clampKeyboard, type Modifier, type ModifierState } from '../utils/floatingKeyboard'
+import { MODIFIERS, KEYBOARD_SECTIONS, FLOATING_SHORTCUTS, toggleModifier, consumeKey, clampKeyboard, type Modifier, type ModifierState } from '../utils/floatingKeyboard'
 const props = defineProps<{ disabled?: boolean }>()
 const emit = defineEmits<{ send: [codes: string[]]; release: []; close: [] }>()
 const { t } = useI18n()
@@ -58,6 +65,7 @@ function syncOverlayTarget() {
 }
 function onViewportResize() { stopDrag(); nextTick(place) }
 const expanded = ref(false), dragging = ref(false), modifiers = ref<ModifierState>({})
+const shiftActive = computed(() => !!(modifiers.value.ShiftLeft || modifiers.value.ShiftRight))
 const position = ref({ x: 0, y: 0 })
 const compactKeys = [{ label: 'Esc', code: 'Escape' }, { label: 'Tab', code: 'Tab' }, { label: 'Ctrl', code: 'ControlLeft' }, { label: 'Alt', code: 'AltLeft' }, { label: 'Shift', code: 'ShiftLeft' }, { label: 'Win', code: 'MetaLeft' }]
 const storageKey = 'uniterm.rdp.floatingKeyboard.position.v1'
@@ -136,7 +144,7 @@ onBeforeUnmount(() => { window.removeEventListener('resize', onViewportResize); 
 <style scoped>
 .floating-keyboard-bounds { position: fixed; inset: 0; pointer-events: none; z-index: 1000; overflow: hidden; }
 .floating-keyboard { position: absolute; pointer-events: auto; display: flex; flex-direction: column; max-height: calc(100% - 16px); overflow: hidden; width: max-content; max-width: calc(100% - 16px); box-sizing: border-box; color: var(--text-primary); background: var(--bg-elevated); border: 1px solid var(--border-subtle); border-radius: 14px; box-shadow: var(--shadow-lg); user-select: none; }
-.floating-keyboard.expanded { width: 880px; }
+.floating-keyboard.expanded { width: 1060px; }
 .keyboard-header { flex-shrink: 0; touch-action: none; display: flex; align-items: center; gap: 7px; padding: 8px; min-width: 0; }
 .keyboard-title { flex: 1; font-size: 13px; font-weight: 600; }
 .keyboard-icon { flex-shrink: 0; color: var(--text-secondary); }
@@ -156,9 +164,13 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .keyboard-body { min-height: 0; padding: 0 12px 10px; max-height: min(380px, 65vh); overflow: auto; scrollbar-width: thin; }
 .keyboard-shortcuts { display: flex; gap: 6px; padding: 4px 0 12px; overflow-x: auto; }
 .shortcut { flex-shrink: 0; }
-.keyboard-layout { min-width: 650px; }
-.keyboard-row { display: flex; gap: 5px; margin-bottom: 5px; }
-.keyboard-row .keycap { flex: 1 1 0; min-width: 0; padding: 0 4px; height: 36px; }
+.keyboard-layout { display: grid; grid-template-columns: minmax(0, 15fr) minmax(0, 3.6fr) minmax(0, 4.2fr); gap: 10px; min-width: 920px; padding: 2px 2px 5px; }
+.keyboard-section { display: grid; grid-template-rows: repeat(6, var(--keyboard-key-height, 38px)); row-gap: 5px; }
+.keyboard-section .keycap { min-width: 0; height: auto; margin-inline: 2px; padding: 0 2px; }
+.key-legends { display: grid; gap: 2px; }
+.key-shifted { color: var(--text-secondary); }
+.shifted .key-shifted { color: var(--accent); font-weight: 700; }
+.shifted .key-base { color: var(--text-secondary); }
 footer { color: var(--text-secondary); font-size: 11px; padding-top: 5px; }
-@media (pointer: coarse) { .keycap { min-height: 40px; } .keyboard-action, .keyboard-drag { min-width: 36px; min-height: 40px; } }
+@media (pointer: coarse) { .keyboard-section { --keyboard-key-height: 42px; } .keycap { min-height: 40px; } .keyboard-action, .keyboard-drag { min-width: 36px; min-height: 40px; } }
 </style>

@@ -22,6 +22,7 @@ npm --prefix frontend ci --no-audit --no-fund
 | RDP 渲染与重连 | GFX 和 AVC 队列、滑动与脏区域、GPU 合成和 Canvas 回退、首帧和 xrdp DPI、分辨率变化、过期连接清理、代理握手和标准 RDP 通道。 |
 | RDP 音频与设备 | PCM 缓冲、Worklet 与主线程回退、重连保留静音、迟到的 Worker 音频端口清理、麦克风与摄像头权限和桥接。 |
 | RDP 剪贴板和浮窗 | 文本和图片、浏览器批量文件、传输取消、剪贴板确认与按键顺序、断开后停止待确认粘贴、弹出和还原时复用 canvas。 |
+| RDP 浮动键盘 | 104 个独立键位、数字和标点的 Shift 双层键帽、左右修饰键、一次性和锁定修饰键、导航键及小键盘扫描码。IronRDP 的输入测试覆盖 Pause 的四段按键序列。 |
 | 远程桌面公共界面 | RDP、VNC、Android 的帧率和接收码率计算，VNC 画面与剪贴板编码，共享全屏工具条、快捷键和标签关闭。 |
 | 代理和网关 | RDP、VNC、SPICE 和 Android 的心跳、WebSocket 生命周期、HTTP 代理和 SSH 跳板，长连接与文件传输的工作进程保活，TLS 和隔离头。 |
 | Mosh | UDP 复用 SSH 实际连接的地址、等待认证响应、超时与取消。 |
