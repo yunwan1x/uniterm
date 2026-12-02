@@ -151,6 +151,8 @@ export interface ConnectionConfig {
     // ignore aspect ratio) or a factor ("0.75"); absent falls back to the
     // legacy scaleViewport boolean (true → 'adaptive').
     rdpZoom?: string
+    rdpScaleMode?: 'remote'
+    rdpDesktopScale?: number
   }
   desktopView?: import('../utils/vncDisplays').DesktopView
   // vncRepeaterID is forwarded to noVNC's RFB constructor as `repeaterID`.

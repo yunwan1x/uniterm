@@ -73,6 +73,10 @@ type DesktopPreferences struct {
 	// RdpZoom is the RDP display zoom: "adaptive" (fit pane) or a numeric
 	// factor like "0.75"; empty falls back to ScaleViewport for legacy data.
 	RdpZoom string `json:"rdpZoom,omitempty"`
+	// RdpScaleMode is "remote" when adjusting the server's desktop DPI.
+	RdpScaleMode string `json:"rdpScaleMode,omitempty"`
+	// RdpDesktopScale stores an explicit remote percent. Zero follows the client display.
+	RdpDesktopScale int `json:"rdpDesktopScale,omitempty"`
 }
 
 type ConnectionConfig struct {

@@ -79,8 +79,11 @@
       >
         <el-option v-for="r in resolutionOptions" :key="r.value" :value="r.value" :label="r.label" />
       </el-select>
-      <RemoteDesktopZoomSelect
-        v-model="zoom"
+      <RdpZoomMenu
+        v-model:zoom="zoom"
+        v-model:mode="effectiveScaleMode"
+        v-model:remote-scale="remoteScale"
+        :remote-available="remoteScaleAvailable"
         :disabled="status === 'connecting'"
         :allow-fit="activeResolution !== 'adaptive'"
       />
@@ -110,7 +113,7 @@
 
     <RemoteDesktopToolbar
       v-if="isFullscreen && !floating"
-      v-model:zoom="zoom"
+      :zoom="zoom"
       :hold-open="floatingKeyboardOpen || filesOpen"
       :allow-fit="activeResolution !== 'adaptive'"
       selects
@@ -135,6 +138,17 @@
         >
           <el-option v-for="r in resolutionOptions" :key="r.value" :value="r.value" :label="r.label" />
         </el-select>
+      </template>
+      <template #zoom>
+        <RdpZoomMenu
+          v-model:zoom="zoom"
+          v-model:mode="effectiveScaleMode"
+          v-model:remote-scale="remoteScale"
+          :remote-available="remoteScaleAvailable"
+          :allow-fit="activeResolution !== 'adaptive'"
+          :disabled="status !== 'connected'"
+          fullscreen
+        />
       </template>
       <template #keys>
         <RemoteDesktopKeysMenu
@@ -232,7 +246,7 @@ import type { RdpResolutionChoice } from '../utils/rdpResolutions'
 import { proxyAuthToken, toWebSocketURL } from '../utils/webSocketUrl'
 import { rdpErrorHintKey } from '../utils/rdpErrorHint'
 import { adaptiveSizeRatio, zoomedCssSize } from '../utils/rdpZoom'
-import RemoteDesktopZoomSelect from './RemoteDesktopZoomSelect.vue'
+import RdpZoomMenu from './RdpZoomMenu.vue'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
 import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_COMBOS, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
@@ -282,11 +296,16 @@ const currentSessionId = ref<string | null>(props.sessionId)
 const errorMessage = ref<string>('')
 const errorHint = computed(() => rdpErrorHintKey(errorMessage.value))
 const container = ref<HTMLDivElement | null>(null)
-// Display zoom from the shared desktop preferences: a number scales the
-// canvas to that factor (default 100%), 'adaptive' CSS-fits the pane — and
-// with adaptive resolution a numeric factor drives the negotiated desktop
-// size in place of devicePixelRatio.
-const { zoom } = useRemoteDesktopPreferences(() => props.config)
+const { zoom, scaleMode, remoteScale } = useRemoteDesktopPreferences(() => props.config)
+// Display Control is enabled for adaptive sessions, which can resend a monitor layout.
+const remoteScaleAvailable = computed(() => isAdaptive())
+const effectiveScaleMode = computed({
+  get: () => remoteScaleAvailable.value ? scaleMode.value : 'client',
+  set: value => { scaleMode.value = value },
+})
+function framebufferZoom() {
+  return effectiveScaleMode.value === 'remote' ? 1 : zoom.value
+}
 const isFullscreen = ref(false)
 const keyboardFocused = ref(false)
 const floatingKeyboardOpen = ref(false)
@@ -313,25 +332,27 @@ function ownerDocument() { return container.value?.ownerDocument ?? document }
 function ownerWindow() { return ownerDocument().defaultView ?? window }
 const scaleCanvas = computed(() => {
   if (floating.value) return true
-  if (zoom.value === 'stretch') return true
-  if (zoom.value !== 'adaptive') return false
+  const factor = framebufferZoom()
+  if (factor === 'stretch') return true
+  if (factor !== 'adaptive') return false
   if (!isAdaptive() || !framebufferSize.value) return true
-  const target = adaptiveRdpSize(viewportSize.value.width, viewportSize.value.height, adaptiveSizeRatio(zoom.value, displayPixelRatio.value))
+  const target = adaptiveRdpSize(viewportSize.value.width, viewportSize.value.height, adaptiveSizeRatio(factor, displayPixelRatio.value))
   return framebufferSize.value.width !== target.width || framebufferSize.value.height !== target.height
 })
 const canvasStyle = computed<import('vue').CSSProperties | undefined>(() => {
   const fb = framebufferSize.value
   if (floating.value) return { width: '100%', height: '100%', objectFit: 'contain' }
   if (!fb) return undefined
-  if (zoom.value === 'stretch') {
+  const factor = framebufferZoom()
+  if (factor === 'stretch') {
     // Ignore the aspect ratio: fill the pane edge to edge.
     return { width: '100%', height: '100%', objectFit: 'fill' }
   }
-  if (typeof zoom.value !== 'number') return undefined
+  if (typeof factor !== 'number') return undefined
   // Physical zoom: 100% renders one framebuffer pixel per device pixel.
   return {
-    width: `${zoomedCssSize(fb.width, zoom.value, displayPixelRatio.value)}px`,
-    height: `${zoomedCssSize(fb.height, zoom.value, displayPixelRatio.value)}px`,
+    width: `${zoomedCssSize(fb.width, factor, displayPixelRatio.value)}px`,
+    height: `${zoomedCssSize(fb.height, factor, displayPixelRatio.value)}px`,
   }
 })
 
@@ -567,7 +588,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     scaleSyncAttempts = 0
     displayControlUsable = null
     clearScaleSync()
-    rdpLog(`client start: tier=${activeQuality.value} graphics=${activeGraphicsMode.value} res=${activeResolution.value} zoom=${zoom.value} size=${size.width}x${size.height} dpi=${localScalePercent()}% credssp=${activeSecurityMode !== 'tls' && activeSecurityMode !== 'unencrypted'} securityMode=${activeSecurityMode} displayControl=${isAdaptive()} gen=${generation}`)
+    rdpLog(`client start: tier=${activeQuality.value} graphics=${activeGraphicsMode.value} res=${activeResolution.value} zoom=${framebufferZoom()} size=${size.width}x${size.height} dpi=${requestedDesktopScale()}% credssp=${activeSecurityMode !== 'tls' && activeSecurityMode !== 'unencrypted'} securityMode=${activeSecurityMode} displayControl=${isAdaptive()} gen=${generation}`)
     rdpLog('diagnostic '+JSON.stringify({ phase: 'client-startup', generation, build: import.meta.env.VITE_VERSION, asset: new URL(import.meta.url).pathname, path: mod.isWorker ? 'worker' : 'main-thread', secureContext: globalThis.isSecureContext === true, crossOriginIsolated: globalThis.crossOriginIsolated === true, worker: typeof Worker !== 'undefined', offscreenCanvas: typeof OffscreenCanvas !== 'undefined', createImageBitmap: typeof createImageBitmap === 'function', sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined', videoDecoder: typeof VideoDecoder !== 'undefined', avcFallbackAttempted, workerFallbackAttempted, canvasFallbackAttempted }))
 
     // proxyUrl: ws://127.0.0.1:<port>/<token> on desktop, or the same-origin
@@ -1271,7 +1292,7 @@ function isAdaptive(): boolean {
 function adaptiveDesktopSize(): RdpDesktopSize | null {
   const bounds = viewportEl.value?.getBoundingClientRect()
   return bounds && bounds.width > 0 && bounds.height > 0
-    ? adaptiveRdpSize(bounds.width, bounds.height, adaptiveSizeRatio(zoom.value, displayPixelRatio.value))
+    ? adaptiveRdpSize(bounds.width, bounds.height, adaptiveSizeRatio(framebufferZoom(), displayPixelRatio.value))
     : null
 }
 
@@ -1300,6 +1321,10 @@ function clearScaleSync() {
 // render its UI at the same physical size as local apps (mstsc DPI sync).
 function localScalePercent(): number {
   return Math.min(500, Math.max(100, Math.round(displayPixelRatio.value * 100)))
+}
+
+function requestedDesktopScale(): number {
+  return (effectiveScaleMode.value === 'remote' ? remoteScale.value : null) ?? localScalePercent()
 }
 
 // Default connections keep the original Windows RDP messages. Only explicitly
@@ -1431,7 +1456,7 @@ function requestAdaptiveResize() {
   }
   // Send scale and matching virtual physical dimensions on every resize.
   // Same-size requests briefly change geometry for native xrdp compatibility.
-  const scale = localScalePercent()
+  const scale = requestedDesktopScale()
   const scaleChanged = lastScaleRequest !== scale
   if (scaleChanged) {
     lastScaleRequest = scale
@@ -1654,7 +1679,7 @@ watch(() => props.sessionId, (newId) => {
 })
 
 watch(status, value => value === 'connected' ? onFocusIn() : onFocusOut(), { flush: 'post' })
-watch(zoom, () => nextTick(() => {
+watch([zoom, effectiveScaleMode, remoteScale], () => nextTick(() => {
   viewportEl.value?.scrollTo(0, 0)
   onContainerResize()
 }))

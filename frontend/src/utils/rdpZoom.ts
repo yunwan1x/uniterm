@@ -10,6 +10,12 @@ export type RdpZoom = 'adaptive' | 'stretch' | number
 
 export const ZOOM_FACTORS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const
 export const DEFAULT_RDP_ZOOM: RdpZoom = 1
+export type RdpScaleMode = 'client' | 'remote'
+export const REMOTE_SCALE_PRESETS = [100, 125, 150, 175, 200, 250, 300, 400, 500] as const
+
+export function parseRdpDesktopScale(value: unknown): number | null {
+  return REMOTE_SCALE_PRESETS.find(scale => scale === value) ?? null
+}
 
 // Persisted in desktopPreferences.rdpZoom as a string: 'adaptive' /
 // 'stretch' / the factor ("0.75"); absent or invalid falls back to the

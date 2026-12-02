@@ -54,7 +54,10 @@ export function rdpPointerPosition(
 export function rdpScaledResize(width: number, height: number, percent: number): [number, number, number, number, number] {
   const scale = Number.isFinite(percent) ? Math.min(500, Math.max(100, Math.round(percent))) : 100
   const dpi = 96 * scale / 100
-  const millimetres = (pixels: number) => Math.max(10, Math.min(10000, Math.round(pixels * 25.4 / dpi)))
+  // At integer widget scales, slightly less than the target DPI can make GTK
+  // choose the previous scale. Round the virtual size down at those thresholds.
+  const roundSize = scale >= 200 && scale % 100 === 0 ? Math.floor : Math.round
+  const millimetres = (pixels: number) => Math.max(10, Math.min(10000, roundSize(pixels * 25.4 / dpi)))
   return [width, height, scale, millimetres(width), millimetres(height)]
 }
 

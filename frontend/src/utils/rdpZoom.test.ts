@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_RDP_ZOOM, adaptiveSizeRatio, parseRdpZoom, serializeRdpZoom, zoomedCssSize } from './rdpZoom'
+import { DEFAULT_RDP_ZOOM, REMOTE_SCALE_PRESETS, adaptiveSizeRatio, parseRdpDesktopScale, parseRdpZoom, serializeRdpZoom, zoomedCssSize } from './rdpZoom'
+
+it('accepts the remote menu presets and falls back to follow display for unknown values', () => {
+  for (const scale of REMOTE_SCALE_PRESETS) expect(parseRdpDesktopScale(scale)).toBe(scale)
+  for (const value of [undefined, 99, 501, 133, 125.5, '200']) expect(parseRdpDesktopScale(value)).toBeNull()
+})
 
 describe('parseRdpZoom', () => {
   it('accepts the named modes', () => {
