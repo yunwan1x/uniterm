@@ -156,6 +156,9 @@ func (a *App) ChatCompletion(apiKey, baseURL, model string, requestJSON string, 
 	if err := validateRequestAttachments(reqBody); err != nil {
 		return "", err
 	}
+	if protocol == "copilot" {
+		return a.chatCompletionCopilot(apiKey, model, reqBody)
+	}
 
 	client, err := a.llmClientFor(proxyID)
 	if err != nil {
@@ -167,6 +170,19 @@ func (a *App) ChatCompletion(apiKey, baseURL, model string, requestJSON string, 
 		return a.chatCompletionOpenAI(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
 	case "responses":
 		return a.chatCompletionResponses(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
+	case "chatgpt":
+		manager, err := a.chatGPTAuthManager()
+		if err != nil {
+			return "", err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, client)
+		if err != nil {
+			return "", err
+		}
+		reqBody[chatGPTPlanRequestMarker] = true
+		return a.chatCompletionResponses(accessToken, manager.ResponsesEndpoint(), model, reqBody, userAgent, "", "", client)
 	}
 	return a.chatCompletionAnthropic(apiKey, baseURL, model, reqBody, userAgent, sessionID, sessionHeader, client)
 }
@@ -334,7 +350,7 @@ func (a *App) chatCompletionAnthropic(apiKey, baseURL, model string, reqBody map
 				currentBlock = block
 				a.emit("ai:block_start", map[string]interface{}{
 					"index":         currentBlockIndex,
-					"content_block": block,
+					"content_block": snapshotJSONMap(block),
 				})
 			}
 
@@ -893,7 +909,7 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 				// F-320: typed payload.
 				a.emit("ai:block_start", aiBlockStartEvent{
 					Index:        currentBlockIndex,
-					ContentBlock: currentBlock,
+					ContentBlock: snapshotJSONMap(currentBlock),
 				})
 			}
 			currentTextBuf.WriteString(delta.Content)
@@ -1028,6 +1044,48 @@ func (a *App) chatCompletionOpenAI(apiKey, baseURL, model string, reqBody map[st
 	return "", fmt.Errorf("stream ended without completion")
 }
 
+const chatGPTPlanRequestMarker = "_uniterm_chatgpt_plan"
+
+// buildChatGPTPlanRequestBody creates the restricted plan-inference payload.
+// ChatGPT plan inference requires stateless streaming; unlike the standard
+// Responses endpoint it does not accept arbitrary top-level request fields or
+// hosted tools. Local functions are supplied as an additional_tools input item.
+func buildChatGPTPlanRequestBody(model string, reqBody map[string]interface{}) map[string]interface{} {
+	result := map[string]interface{}{
+		"model":  model,
+		"stream": true,
+		"store":  false,
+	}
+	if system, ok := reqBody["system"].(string); ok && system != "" {
+		result["instructions"] = system
+	}
+	var input []map[string]interface{}
+	if tools, ok := reqBody["tools"].([]interface{}); ok {
+		var definitions []map[string]interface{}
+		for _, tool := range tools {
+			if definition, ok := tool.(map[string]interface{}); ok {
+				definitions = append(definitions, anthropicToolToResponses(definition))
+			}
+		}
+		if len(definitions) > 0 {
+			input = append(input, map[string]interface{}{
+				"type":  "additional_tools",
+				"role":  "developer",
+				"tools": definitions,
+			})
+		}
+	}
+	if messages, ok := reqBody["messages"].([]interface{}); ok {
+		for _, message := range messages {
+			if item, ok := message.(map[string]interface{}); ok {
+				input = append(input, convertAnthropicMessageToResponses(item)...)
+			}
+		}
+	}
+	result["input"] = input
+	return result
+}
+
 // anthropicToolToResponses converts an Anthropic tool definition to the
 // Responses API function format (flat, unlike Chat Completions' nested form).
 func anthropicToolToResponses(t map[string]interface{}) map[string]interface{} {
@@ -1140,46 +1198,53 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 	// attachment error when the request carried images (FR-6).
 	hasImages := requestHasImageAttachment(reqBody)
 
+	chatGPTPlan, _ := reqBody[chatGPTPlanRequestMarker].(bool)
 	url := strings.TrimRight(baseURL, "/") + "/responses"
+	if chatGPTPlan {
+		url = strings.TrimRight(baseURL, "/")
+	}
 
 	// --- Build Responses-format request body ---
-	respBody := map[string]interface{}{
-		"model":  model,
-		"stream": true,
-	}
-	for _, key := range []string{"thinking", "reasoning"} {
-		if value, ok := reqBody[key]; ok {
-			respBody[key] = value
+	var respBody map[string]interface{}
+	if chatGPTPlan {
+		respBody = buildChatGPTPlanRequestBody(model, reqBody)
+	} else {
+		respBody = map[string]interface{}{
+			"model":  model,
+			"stream": true,
 		}
-	}
-	if mt, ok := reqBody["max_tokens"]; ok {
-		respBody["max_output_tokens"] = mt
-	}
-	if system, ok := reqBody["system"].(string); ok && system != "" {
-		respBody["instructions"] = system
-	}
-
-	if tools, ok := reqBody["tools"].([]interface{}); ok {
-		var respTools []map[string]interface{}
-		for _, t := range tools {
-			if tm, ok := t.(map[string]interface{}); ok {
-				respTools = append(respTools, anthropicToolToResponses(tm))
+		for _, key := range []string{"thinking", "reasoning"} {
+			if value, ok := reqBody[key]; ok {
+				respBody[key] = value
 			}
 		}
-		if len(respTools) > 0 {
-			respBody["tools"] = respTools
+		if mt, ok := reqBody["max_tokens"]; ok {
+			respBody["max_output_tokens"] = mt
 		}
-	}
-
-	var input []map[string]interface{}
-	if msgs, ok := reqBody["messages"].([]interface{}); ok {
-		for _, m := range msgs {
-			if mm, ok := m.(map[string]interface{}); ok {
-				input = append(input, convertAnthropicMessageToResponses(mm)...)
+		if system, ok := reqBody["system"].(string); ok && system != "" {
+			respBody["instructions"] = system
+		}
+		if tools, ok := reqBody["tools"].([]interface{}); ok {
+			var respTools []map[string]interface{}
+			for _, t := range tools {
+				if tm, ok := t.(map[string]interface{}); ok {
+					respTools = append(respTools, anthropicToolToResponses(tm))
+				}
+			}
+			if len(respTools) > 0 {
+				respBody["tools"] = respTools
 			}
 		}
+		var input []map[string]interface{}
+		if msgs, ok := reqBody["messages"].([]interface{}); ok {
+			for _, m := range msgs {
+				if mm, ok := m.(map[string]interface{}); ok {
+					input = append(input, convertAnthropicMessageToResponses(mm)...)
+				}
+			}
+		}
+		respBody["input"] = input
 	}
-	respBody["input"] = input
 
 	requestJSON, err := json.Marshal(respBody)
 	if err != nil {
@@ -1317,7 +1382,7 @@ func (a *App) chatCompletionResponses(apiKey, baseURL, model string, reqBody map
 				// F-320: typed payload.
 				a.emit("ai:block_start", aiBlockStartEvent{
 					Index:        nextBlockIndex,
-					ContentBlock: block,
+					ContentBlock: snapshotJSONMap(block),
 				})
 				nextBlockIndex++
 			case "reasoning":
@@ -1533,18 +1598,33 @@ func (a *App) SummarizeAIContext(apiKey, baseURL, model, protocol, userAgent, pr
 	if err := json.Unmarshal([]byte(requestJSON), &neutral); err != nil {
 		return "", fmt.Errorf("AI_COMPACTION_INVALID_INPUT")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), aiCompactionTimeout)
+	ctx, cancel := copilotCallContext(a.ctx, aiCompactionTimeout)
 	defer cancel()
 	if _, loaded := a.compactionCancels.LoadOrStore(requestID, cancel); loaded {
 		return "", fmt.Errorf("AI_COMPACTION_DUPLICATE_REQUEST")
 	}
 	defer a.compactionCancels.Delete(requestID)
+	if protocol == "copilot" {
+		return a.summarizeCopilot(ctx, apiKey, model, neutral)
+	}
 	shared, err := a.llmClientFor(proxyID)
 	if err != nil {
 		return "", err
 	}
 	client := aiSummaryClient(shared)
 	defer client.CloseIdleConnections()
+
+	if protocol == "chatgpt" {
+		manager, err := a.chatGPTAuthManager()
+		if err != nil {
+			return "", err
+		}
+		accessToken, err := manager.AccountTokenWithClient(ctx, apiKey, client)
+		if err != nil {
+			return "", err
+		}
+		return a.summarizeChatGPTPlan(ctx, client, accessToken, manager.ResponsesEndpoint(), model, userAgent, neutral)
+	}
 
 	// tool_choice "none" deterministically stops the model from answering the
 	// handoff request with a tool call (tools ride along only for cache-prefix
@@ -1555,6 +1635,92 @@ func (a *App) SummarizeAIContext(apiKey, baseURL, model, protocol, userAgent, pr
 		summary, err = a.summarizeAttempt(ctx, client, apiKey, baseURL, model, protocol, userAgent, neutral, sessionID, sessionHeader, false)
 	}
 	return summary, err
+}
+
+func (a *App) summarizeChatGPTPlan(ctx context.Context, client *http.Client, accessToken, endpoint, model, userAgent string, neutral map[string]interface{}) (string, error) {
+	// Context summaries should not run local tools. Preserve the full message
+	// history, including prior function-call results, while omitting declarations.
+	request := make(map[string]interface{}, len(neutral))
+	for key, value := range neutral {
+		if key != "tools" && key != "tool_choice" {
+			request[key] = value
+		}
+	}
+	body, err := json.Marshal(buildChatGPTPlanRequestBody(model, request))
+	if err != nil {
+		return "", fmt.Errorf("AI_COMPACTION_INVALID_INPUT")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	if err != nil {
+		return "", fmt.Errorf("AI_COMPACTION_INVALID_INPUT")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	if userAgent == "" {
+		userAgent = "uniTerm"
+	}
+	req.Header.Set("User-Agent", userAgent)
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64*1024))
+		return "", fmt.Errorf("AI_COMPACTION_HTTP_%d", resp.StatusCode)
+	}
+
+	requestID := responsesRequestID(resp.Header)
+	scanner := bufio.NewScanner(resp.Body)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	var output strings.Builder
+	completed := false
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		data := line[len("data: "):]
+		if data == "[DONE]" {
+			continue
+		}
+		var event map[string]interface{}
+		if err := json.Unmarshal([]byte(data), &event); err != nil {
+			continue
+		}
+		eventType, _ := event["type"].(string)
+		switch eventType {
+		case "response.output_text.delta":
+			delta, _ := event["delta"].(string)
+			if output.Len()+len(delta) > 64*1024 {
+				return "", fmt.Errorf("AI_COMPACTION_RESPONSE_TOO_LARGE")
+			}
+			output.WriteString(delta)
+		case "response.completed":
+			completed = true
+		case "response.failed", "response.incomplete", "response.cancelled", "error":
+			return "", responsesStreamError([]byte(data), eventType, requestID)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	if !completed {
+		return "", fmt.Errorf("AI_COMPACTION_INCOMPLETE")
+	}
+	payload, err := json.Marshal(map[string]interface{}{
+		"status": "completed",
+		"output": []interface{}{map[string]interface{}{
+			"type": "message",
+			"content": []interface{}{map[string]interface{}{
+				"type": "output_text", "text": output.String(),
+			}},
+		}},
+	})
+	if err != nil {
+		return "", fmt.Errorf("AI_COMPACTION_INVALID_RESPONSE")
+	}
+	return parseAISummary(payload, "responses")
 }
 
 func (a *App) summarizeAttempt(ctx context.Context, client *http.Client, apiKey, baseURL, model, protocol, userAgent string, neutral map[string]interface{}, sessionID, sessionHeader string, toolChoiceNone bool) (string, error) {
@@ -1888,6 +2054,44 @@ type ModelInfo struct {
 // /v1/models with the x-api-key + anthropic-version headers, mirroring
 // chatCompletionAnthropic's URL and auth handling.
 func (a *App) FetchModels(apiKey, baseURL, protocol string, proxyID string) ([]ModelInfo, error) {
+	if protocol == "copilot" {
+		manager, err := a.copilotAuthManager()
+		if err != nil {
+			return nil, err
+		}
+		ctx, cancel := copilotCallContext(a.ctx, 30*time.Second)
+		defer cancel()
+		models, err := manager.ListModels(ctx, apiKey)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]ModelInfo, 0, len(models))
+		for _, model := range models {
+			result = append(result, ModelInfo{ID: model.ID, DisplayName: model.Name})
+		}
+		return result, nil
+	}
+	// For the ChatGPT plan provider, apiKey is an opaque local account ID, not
+	// a bearer token. Resolve it in the backend keychain and expose only models.
+	if protocol == "chatgpt" {
+		manager, err := a.chatGPTAuthManager()
+		if err != nil {
+			return nil, err
+		}
+		client, err := a.llmClientFor(proxyID)
+		if err != nil {
+			return nil, err
+		}
+		models, err := manager.ListModelsWithClient(context.Background(), apiKey, client)
+		if err != nil {
+			return nil, err
+		}
+		result := make([]ModelInfo, 0, len(models))
+		for _, model := range models {
+			result = append(result, ModelInfo{ID: model.ID, DisplayName: model.DisplayName})
+		}
+		return result, nil
+	}
 	base := strings.TrimRight(baseURL, "/")
 
 	var url string
@@ -2027,6 +2231,10 @@ func (a *App) ImportSkillFromDir(srcDir string) (string, error) {
 	if a.skillsStore == nil {
 		return "", fmt.Errorf("skills store not initialized")
 	}
+	srcDir, err := a.confineLocalPath(srcDir)
+	if err != nil {
+		return "", err
+	}
 	name, err := a.skillsStore.ImportFromDir(srcDir)
 	if err == nil {
 		a.triggerAutoSync()
@@ -2037,6 +2245,10 @@ func (a *App) ImportSkillFromDir(srcDir string) (string, error) {
 func (a *App) ImportSkillFromZip(zipPath string) (string, error) {
 	if a.skillsStore == nil {
 		return "", fmt.Errorf("skills store not initialized")
+	}
+	zipPath, err := a.confineLocalPath(zipPath)
+	if err != nil {
+		return "", err
 	}
 	name, err := a.skillsStore.ImportFromZip(zipPath)
 	if err == nil {
@@ -2504,6 +2716,10 @@ func (a *App) ReadLocalAttachmentFile(path string) (LocalAttachmentFile, error) 
 	if path == "" {
 		return LocalAttachmentFile{}, errAttachmentInvalid
 	}
+	path, err := a.confineLocalPath(path)
+	if err != nil {
+		return LocalAttachmentFile{}, err
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return LocalAttachmentFile{}, err
@@ -2550,6 +2766,10 @@ func (a *App) ensureMCPClient() *mcpclient.Manager {
 // StartMCPClient loads persisted external servers and connects the enabled
 // ones. Called after stores are ready (alongside StartMCP).
 func (a *App) StartMCPClient() {
+	if !serverMCPClientProcessEnabled() {
+		log.Writef("[serverpolicy] MCP client auto-connect skipped: mcpClientProcess is denied")
+		return
+	}
 	if a.dataDir == "" {
 		return
 	}
@@ -2571,6 +2791,9 @@ func (a *App) StartMCPClient() {
 // the next ensureMCPClient picks the new config up from disk.
 func (a *App) reloadMCPClientsAfterSync() {
 	a.emit("store:mcpClients:changed", nil)
+	if !serverMCPClientProcessEnabled() {
+		return
+	}
 	if a.mcpClient == nil {
 		return
 	}
@@ -2637,6 +2860,11 @@ func (a *App) saveMCPClient(cfg store.MCPClientConfig, originalName string) erro
 		return err
 	}
 	a.triggerAutoSync()
+	if !serverMCPClientProcessEnabled() {
+		// Config management stays allowed; only the process/dial side is
+		// gated, so a saved stdio server must not start here.
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	mgr.Reload(ctx)
@@ -2660,6 +2888,9 @@ func (a *App) RemoveMCPClient(name string) error {
 		return err
 	}
 	a.triggerAutoSync()
+	if !serverMCPClientProcessEnabled() {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	mgr.Reload(ctx)
@@ -2669,6 +2900,9 @@ func (a *App) RemoveMCPClient(name string) error {
 // TestMCPClient dials a candidate config once, lists its tools, and closes —
 // used by the settings "test" button without persisting first.
 func (a *App) TestMCPClient(cfg store.MCPClientConfig) ([]mcpclient.DiscoveredTool, error) {
+	if !serverMCPClientProcessEnabled() {
+		return nil, fmt.Errorf("blocked by server policy: mcpClientProcess is disabled (set mcpClientProcess:true and iAcceptRisk:true)")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	return a.ensureMCPClient().TestConnection(ctx, cfg)
@@ -2685,6 +2919,9 @@ func (a *App) ListMCPTools() ([]mcpclient.DiscoveredTool, error) {
 
 // CallMCPTool invokes an external tool by its qualified name and returns text.
 func (a *App) CallMCPTool(qualified string, args map[string]any) (string, error) {
+	if !serverMCPClientProcessEnabled() {
+		return "", fmt.Errorf("blocked by server policy: mcpClientProcess is disabled (set mcpClientProcess:true and iAcceptRisk:true)")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	return a.ensureMCPClient().CallTool(ctx, qualified, args)
@@ -2702,4 +2939,43 @@ func (a *App) MCPClientStatuses() []mcpclient.ConnStatus {
 		return nil
 	}
 	return mgr.Statuses(configs)
+}
+
+// --- AI event payload snapshots ---
+//
+// Wails v3 serializes event payloads asynchronously: emit() hands the
+// payload to the runtime, which marshals it to JSON on a mailbox
+// goroutine at an arbitrary later time (CustomEvent.ToJSON in the
+// DispatchWailsEvent path). The SSE stream parsers keep accumulating
+// into their block maps after emitting ai:block_start, so handing the
+// live map to emit raced the serialization goroutine and crashed the
+// whole app with "fatal error: concurrent map iteration and map write"
+// while an AI session was streaming. Payload maps handed to emit must
+// be snapshots (deep copies) that are never mutated afterwards.
+
+// snapshotJSONMap returns a deep copy of a JSON-shaped map so it can be
+// handed to emit while the producer keeps mutating the original.
+func snapshotJSONMap(m map[string]interface{}) map[string]interface{} {
+	out := make(map[string]interface{}, len(m))
+	for k, v := range m {
+		out[k] = snapshotJSONValue(v)
+	}
+	return out
+}
+
+// snapshotJSONValue deep-copies JSON-shaped values (maps, slices) and
+// passes JSON scalars through - they are immutable.
+func snapshotJSONValue(v any) any {
+	switch t := v.(type) {
+	case map[string]interface{}:
+		return snapshotJSONMap(t)
+	case []interface{}:
+		out := make([]interface{}, len(t))
+		for i, e := range t {
+			out[i] = snapshotJSONValue(e)
+		}
+		return out
+	default:
+		return v
+	}
 }

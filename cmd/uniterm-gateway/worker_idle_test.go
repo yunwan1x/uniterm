@@ -27,10 +27,11 @@ func idleTestInstance(port int) *WorkerInstance {
 
 func idleTestGateway(inst *WorkerInstance) *MultiUserGateway {
 	return &MultiUserGateway{
-		workers:   map[string]*WorkerInstance{inst.Username: inst},
-		usedPorts: map[int]bool{inst.Port: true}, workerIdleTimeout: 150 * time.Millisecond,
-		users:     map[string]UserAccount{"admin": {Username: "admin", Role: "admin"}},
-		jwtSecret: []byte("idle-regression-test-secret"),
+		workers:      map[string]*WorkerInstance{inst.Username: inst},
+		usedPorts:    map[int]bool{inst.Port: true}, workerIdleTimeout: 150 * time.Millisecond,
+		users:        map[string]UserAccount{"admin": {Username: "admin", Role: "admin"}},
+		jwtSecret:    []byte("idle-regression-test-secret"),
+		sessionEpoch: "idle-regression-test-epoch",
 	}
 }
 
@@ -95,7 +96,7 @@ func idleTestRelay(t *testing.T, handler http.Handler) (*MultiUserGateway, *Work
 	relay := httptest.NewServer(gw)
 	t.Cleanup(relay.Close)
 	headers := http.Header{"Authorization": {"Bearer " + gw.signToken(SessionClaims{
-		Username: "admin", Role: "admin", Iat: time.Now().Unix(), Exp: time.Now().Add(time.Hour).Unix(),
+		Username: "admin", Role: "admin", Iat: time.Now().Unix(), Exp: time.Now().Add(time.Hour).Unix(), Epoch: gw.sessionEpoch,
 	})}}
 	return gw, inst, relay.URL, headers
 }

@@ -118,6 +118,7 @@
       </button>
       <span class="rdp-status-spacer" />
       <DisplayPerformanceSwitch :enabled="showPerformance" @toggle="togglePerformance(); focusDesktop()" />
+      <RemoteDesktopKeysMenu :disabled="status !== 'connected'" @send="onSendKeys" @closed="focusDesktop" />
       <button class="rdp-window-btn" :disabled="openingWindow || status !== 'connected'" :title="t('android.floating')" :aria-label="t('android.floating')" @click="openFloatingWindow"><PictureInPicture2 :size="16" /></button>
       <button class="rdp-window-btn" :disabled="status !== 'connected'" :title="t('android.detachedWindow')" :aria-label="t('android.detachedWindow')" @click="openDetachedWindow"><ExternalLink :size="16" /></button>
       <button class="rdp-fullscreen-btn" @click="toggleFullscreen">{{ t('remoteDesktop.fullscreen') }}</button>
@@ -150,6 +151,15 @@
         >
           <el-option v-for="r in resolutionOptions" :key="r.value" :value="r.value" :label="r.label" />
         </el-select>
+      </template>
+      <template #keys>
+        <RemoteDesktopKeysMenu
+          compact
+          :disabled="status !== 'connected'"
+          :teleported="false"
+          @send="onSendKeys"
+          @closed="focusDesktop"
+        />
       </template>
       <!-- Keep the toolbar order identical to the status bar: resolution, zoom, quality. -->
       <template #after-zoom>
@@ -211,6 +221,7 @@ import { useDisplayPerformance } from '../composables/useDisplayPerformance'
 import { displayCounters } from '../utils/displayPerformance'
 import { observeMainThreadPerformance } from '../rdp/mainThreadPerformance'
 import RemoteDesktopToolbar from './RemoteDesktopToolbar.vue'
+import RemoteDesktopKeysMenu from './RemoteDesktopKeysMenu.vue'
 import RemoteMobileControls from './RemoteMobileControls.vue'
 import RdpFloatingKeyboard from './RdpFloatingKeyboard.vue'
 import RdpKeysMenu from './RdpKeysMenu.vue'
@@ -238,16 +249,17 @@ import { RdpFileTransfer } from '../utils/rdpFileTransfer'
 import { adaptiveRdpSize, rdpPointerPosition, rdpResizeRequests } from '../utils/rdpGeometry'
 import type { RdpDesktopSize } from '../utils/rdpGeometry'
 import { XrdpScaleRefresh } from '../utils/xrdpScaleRefresh'
-import { normalizeRdpQuality, rdpQualityProfile } from '../utils/rdpQuality'
+import { normalizeRdpQuality, qualityExtensions } from '../utils/rdpQuality'
 import type { RdpQuality } from '../utils/rdpQuality'
 import { RDP_RESOLUTION_PRESETS, resolutionSentinels, seedResolutionChoice } from '../utils/rdpResolutions'
 import type { RdpResolutionChoice } from '../utils/rdpResolutions'
 import { proxyAuthToken, toWebSocketURL } from '../utils/webSocketUrl'
 import { rdpErrorHintKey } from '../utils/rdpErrorHint'
+import { observeRdpCanvas } from '../utils/rdpDiagnostics'
 import { adaptiveSizeRatio, zoomedCssSize } from '../utils/rdpZoom'
 import RemoteDesktopZoomSelect from './RemoteDesktopZoomSelect.vue'
 import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPreferences'
-import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
+import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_COMBOS, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
 import { charToScancode } from '../utils/remoteCharInput'
 import { resolveIdentityCredentials } from '../utils/identityCredentials'
@@ -428,8 +440,9 @@ function onResolutionChange(choice: RdpResolutionChoice) {
 
 // Frontend log channel → app log file (~/.uniterm/uniterm.log), alongside the
 // Go proxy's [IronRDPProxy] lines.
-function rdpLog(message: string) {
-  try { FrontendLog('rdp', message) } catch (_) { console.error(message) }
+function rdpLog(message: string, generation = clientGeneration, sessionID = currentSessionId.value) {
+  const detail = `session=${sessionID || '(pending)'} gen=${generation} ${message}`
+  try { void FrontendLog('rdp', detail).catch(() => {}) } catch (_) { console.error(detail) }
 }
 
 // IronError objects from the WASM bridge carry no JS message — pull the
@@ -485,6 +498,7 @@ function readPerformance() {
   return fallbackPerformance?.read() ?? (canvasEl.value ? displayCounters.get(canvasEl.value) : undefined)
 }
 let session: any = null
+let canvasDiagnostics: ReturnType<typeof observeRdpCanvas> | null = null
 let connectTimer: ReturnType<typeof setTimeout> | null = null
 let started = false
 let clientGeneration = 0
@@ -571,6 +585,10 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   if (clientGeneration === 0) activeSecurityMode = resolveSecurityMode(props.config)
   started = true
   const generation = ++clientGeneration
+  const sessionID = currentSessionId.value
+  const startedAt = performance.now()
+  const clientLog = (message: string) => rdpLog(`elapsed=${Math.round(performance.now() - startedAt)}ms ${message}`, generation, sessionID)
+  let stage = 'wasm load'
   status.value = 'connecting'
   errorMessage.value = ''
   canvasObserver?.disconnect()
@@ -579,9 +597,10 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   clearConnectTimer()
   connectTimer = setTimeout(() => {
     if (status.value === 'connecting') {
+      clientLog(`connect timeout: stage=${stage}`)
       errorMessage.value = t('rdp.timeout')
       status.value = 'error'
-      teardownClient()
+      teardownClient('connect timeout')
     }
   }, CONNECT_TIMEOUT)
 
@@ -590,9 +609,14 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     await nextTick()
     if (canvasEl.value) canvasObserver?.observe(canvasEl.value, { attributes: true, attributeFilter: ['width', 'height'] })
     browserFilesEnabled.value = await isWebServerMode()
+    clientLog(`environment: app=${import.meta.env.VITE_VERSION} userAgent=${navigator.userAgent} dpr=${displayPixelRatio.value} screen=${window.screen.width}x${window.screen.height} viewport=${Math.round(viewportSize.value.width)}x${Math.round(viewportSize.value.height)} page=${document.visibilityState}`)
     const mod = await loadWasm()
     if (generation !== clientGeneration) return
+    clientLog('wasm ready')
     const { username, domain } = splitDomainUser(effectiveUser.value, props.config)
+    const userForm = effectiveUser.value.includes('\\') ? 'domain-qualified' : effectiveUser.value.includes('@') ? 'upn' : 'bare'
+    const domainSource = props.config.rdpDomain ? 'explicit' : domain ? 'username-prefix' : 'empty'
+    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${identityCreds.value ? 'identity' : 'connection'} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!effectivePassword.value} adminSession=${!!props.config.rdpAdminSession}`)
     const size = desktopSizeOverride ?? resolveDesktopSize()
     lastResizeRequest = desktopSizeOverride ?? null
     lastScaleRequest = null
@@ -666,13 +690,13 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     // requires the autologon extension patch in the WASM build.
     builder.extension(new mod.Extension('autologon', !!effectivePassword.value))
     // Low-bandwidth tiers negotiate a smaller connection_type and strip
-    // server-side graphics features (theming and animations). The
-    // bundled engine supports these options on every connection.
-    // Send the default profile too: the engine defaults to LAN/high quality,
-    // not our UI's balanced tier. Otherwise selecting Balanced has no effect.
-    const profile = rdpQualityProfile(activeQuality.value)
-    builder.extension(new mod.Extension('connection_type', profile.connectionType))
-    builder.extension(new mod.Extension('performance_flags', profile.performanceFlags))
+    // server-side graphics features (wallpaper, theming, animations). The
+    // selected tier is always sent, including the default `balanced`: the
+    // engine's built-in values are LAN/high, so omitting it would silently
+    // keep the server defaults instead of the tier shown in the UI.
+    for (const ext of qualityExtensions(activeQuality.value)) {
+      builder.extension(new mod.Extension(ext.name, ext.value))
+    }
     sessionQuality.value = activeQuality.value
     sessionResolution.value = activeResolution.value
     // Servers with Display Control resize in place; older servers use the
@@ -718,17 +742,26 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
         .catch(error => rdpLog(`remote file copy failed: ${describeError(error)}`))
     }))
 
+    stage = 'protocol connect'
+    clientLog('protocol connect started')
     const connectedSession = await builder.connect()
+    clientLog(`protocol connect completed: current=${generation === clientGeneration}`)
     if (generation !== clientGeneration) {
       connectedSession.shutdown()
       connectedSession.free?.()
       return
     }
+    stage = 'session initialization'
     session = connectedSession
     void capture.attach(async (name, value) => {
       if (generation !== clientGeneration || session !== connectedSession) throw new Error('Capture session ended')
       return connectedSession.invokeExtension(new mod.Extension(name, value))
     })
+    try {
+      const desktop = connectedSession.desktopSize()
+      try { clientLog(`negotiated desktop: ${desktop.width}x${desktop.height}`) }
+      finally { desktop.free?.() }
+    } catch (error) { clientLog(`desktop size unavailable: ${describeError(error)}`) }
     clipboardSync = new RdpClipboardSync({
       read: async () => {
         if (browserFilesEnabled.value) {
@@ -783,34 +816,47 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     container.value?.focus()
 
     // run() resolves when the session terminates (cleanly or not).
+    canvasDiagnostics = observeRdpCanvas(canvasEl.value!, clientLog)
+    stage = 'session run'
+    clientLog('session run started')
     connectedSession.run().then(
       (term: any) => {
-        if (session !== connectedSession) return
         let reason = ''
-        if (typeof term?.reason === 'function') {
-          const r = term.reason()
-          reason = typeof r === 'string' ? r : JSON.stringify(r)
-        }
+        try {
+          if (typeof term?.reason === 'function') {
+            const r = term.reason()
+            reason = typeof r === 'string' ? r : JSON.stringify(r)
+          }
+        } catch (error) { reason = `reason unavailable: ${describeError(error)}` }
+        finally { term?.free?.() }
+        // The proxy may have already triggered teardown. Retain the original
+        // engine result even when it can no longer update this tab's state.
+        clientLog(`session run ended: current=${session === connectedSession} reason=${reason || '(empty)'}`)
+        if (session !== connectedSession) return
         runEnded(reason)
       },
       (e: any) => {
+        clientLog(`session run rejected: current=${session === connectedSession} ${describeError(e)}`)
         if (session !== connectedSession) return
         runEnded(describeError(e), true)
       },
     ).finally(() => connectedSession.free?.())
     nextTick(() => {
-      if (generation === clientGeneration) onContainerResize()
+      if (generation === clientGeneration) {
+        canvasDiagnostics?.snapshot('connected layout')
+        onContainerResize()
+      }
     })
   } catch (e: any) {
     if (generation !== clientGeneration) return
     clearConnectTimer()
     const detail = describeError(e)
-    rdpLog(`connect failed: ${detail}`)
+    clientLog(`connect failed: stage=${stage} ${detail}`)
     if (retryRenderer(detail)) return
     if (retryWithSecurityFallback(detail)) return
     errorMessage.value = detail
     status.value = 'error'
-    teardownClient()
+    teardownClient('connect failed')
   }
 }
 
@@ -844,15 +890,18 @@ function runEnded(reason: string, isError = false) {
     // Never reached an active session.
     errorMessage.value = reason || t('rdp.error')
     status.value = 'error'
-    teardownClient()
+    teardownClient('session ended before connected')
     return
   }
   if (isError && reason) errorMessage.value = reason
   status.value = isError ? 'error' : 'disconnected'
-  teardownClient()
+  teardownClient(isError ? 'session run error' : 'session run ended')
 }
 
-function teardownClient(preserveCapture = false) {
+function teardownClient(reason = 'teardown', preserveCapture = false) {
+  if (started || session) rdpLog(`client teardown: reason=${reason} status=${status.value}`)
+  canvasDiagnostics?.dispose()
+  canvasDiagnostics = null
   fallbackPerformance?.dispose()
   fallbackPerformance = undefined
   if (preserveCapture) capture.stopBridge()
@@ -868,7 +917,7 @@ function teardownClient(preserveCapture = false) {
   clearScaleSync()
   pressedMouseButtons.clear()
   if (session) {
-    try { session.shutdown() } catch (_) {}
+    try { session.shutdown() } catch (error) { rdpLog(`session shutdown failed: ${describeError(error)}`) }
     session = null
   }
   started = false
@@ -923,7 +972,7 @@ async function reconnect(preserveCapture = false) {
     // Ignore the old proxy's delayed disconnect event during an intentional reconnect.
     const closingSessionId = currentSessionId.value
     currentSessionId.value = null
-    teardownClient(preserveCapture)
+    teardownClient('reconnect', preserveCapture)
     if (closingSessionId) {
       try { await CloseSession(closingSessionId) } catch (_) {}
     }
@@ -1135,6 +1184,28 @@ function queueKey(scancode: number, down: boolean, repeat: boolean, ctrl: boolea
   inputQueue.enqueue(() => sendScancode(scancode, down))
 }
 
+// Combos the local OS reserves before they can reach the webview
+// (Ctrl+Alt+Del, Win+L) plus a few conveniences, each sent as one
+// press-then-release scancode transaction — the same sequence mstsc sends.
+function sendCombo(scancodes: number[]) {
+  if (!session || !wasmModule) return
+  try {
+    const tx = new wasmModule.InputTransaction()
+    for (const code of scancodes) tx.addEvent(wasmModule.DeviceEvent.keyPressed(code))
+    for (const code of [...scancodes].reverse()) tx.addEvent(wasmModule.DeviceEvent.keyReleased(code))
+    session.applyInputs(tx)
+  } catch (err) {
+    rdpLog(`key combo send failed: ${String(err)}`)
+  }
+}
+
+function onSendKeys(id: string) {
+  const combo = REMOTE_KEY_COMBOS[id]
+  if (!combo || status.value !== 'connected') return
+  sendCombo(combo)
+  focusDesktop()
+}
+
 function ownsRemoteKeyboard(): boolean {
   return status.value === 'connected' && ownerDocument().hasFocus() && ownerDocument().activeElement === container.value
 }
@@ -1148,6 +1219,7 @@ function onFocusIn() {
   keyboardCaptureId = captureID
   queueRemoteKeyboardChange(() => SetRDPKeyboardCapture(sessionID, captureID, true))
     .then(enabled => {
+      rdpLog(`keyboard capture result: enabled=${enabled} current=${keyboardCaptureId === captureID}`)
       if (!enabled || keyboardCaptureId !== captureID) return
       let pending = false
       keyboardHeartbeat = setInterval(() => {
@@ -1487,6 +1559,11 @@ let canvasObserver: MutationObserver | null = null
 let pixelRatioQuery: MediaQueryList | null = null
 let reconnecting = false
 let lastResizeRequest: RdpDesktopSize | null = null
+// Target the last reconnect was issued for. A fresh connection at this size
+// that STILL doesn't land on it means the server won't hold it (clamps the
+// negotiated size, or DPI sync readjusts it) — reconnecting again just loops,
+// so every reconnect path checks this before dialing the same size twice.
+let reconnectSizeTarget: RdpDesktopSize | null = null
 // Desktop scale percent reported over the Display Control channel with the
 // last resize, or null before the first send after (re)connect.
 let lastScaleRequest: number | null = null
@@ -1571,8 +1648,9 @@ function scheduleScaleSync(scale: number) {
     const target = adaptiveDesktopSize()
     if (!target) return
     try {
+      rdpLog(`dpi scale retry: target=${target.width}x${target.height} scale=${scale}% attempt=${scaleSyncAttempts}`)
       sendScaledResize(target.width, target.height, scale)
-    } catch (_) {}
+    } catch (error) { rdpLog(`dpi scale retry failed: ${describeError(error)}`) }
     scheduleScaleSync(scale)
   }, SCALE_SYNC_RETRY_MS)
 }
@@ -1589,8 +1667,9 @@ async function reconnectWithSize(width: number, height: number) {
   if (disposed || reconnecting) return
   reconnecting = true
   let generation = clientGeneration
+  reconnectSizeTarget = { width, height }
   try {
-    teardownClient()
+    teardownClient(`adaptive reconnect ${width}x${height}`)
     generation = clientGeneration
     const closingSessionId = currentSessionId.value
     currentSessionId.value = null
@@ -1649,6 +1728,11 @@ function requestAdaptiveResize() {
   const targetSize = adaptiveDesktopSize()
   if (!targetSize) return
   const { width, height } = targetSize
+  // A new target re-arms the one-reconnect-per-target guard; only repeats at
+  // the same size stay blocked.
+  if (lastResizeRequest?.width !== width || lastResizeRequest?.height !== height) {
+    reconnectSizeTarget = null
+  }
   const cur = currentDesktopSize()
   const sizeChanged = cur?.width !== width || cur.height !== height
   if (displayControlUsable === false) {
@@ -1675,6 +1759,7 @@ function requestAdaptiveResize() {
   if (!scaleChanged && lastResizeRequest?.width === width && lastResizeRequest.height === height) return
   lastResizeRequest = { width, height }
   clearResizeProbe()
+  rdpLog(`display control request: from=${cur?.width}x${cur?.height} target=${width}x${height} scale=${scale}% sizeChanged=${sizeChanged}`)
   if (!sizeChanged) {
     // Scale-only: a failure says nothing about Display Control size support,
     // so keep the session instead of falling into the reconnect path.
@@ -1702,14 +1787,26 @@ function requestAdaptiveResize() {
       const now = currentDesktopSize()
       if (now?.width === width && now.height === height) {
         displayControlUsable = true
+        rdpLog(`display control confirmed: ${width}x${height}`)
       } else {
         displayControlUsable = false
+        rdpLog(`display control unconfirmed after 2s: target=${width}x${height} canvas=${now?.width}x${now?.height}`)
+        // One reconnect per exact target: if a fresh connection at this size
+        // still doesn't hold it, accept the server's size instead of looping
+        // (mobile links can also exceed the 2s probe, making the first fail
+        // spurious — a real viewport change re-arms the guard via the new
+        // target above).
+        if (reconnectSizeTarget?.width === width && reconnectSizeTarget.height === height) {
+          rdpLog(`adaptive resize: reconnect at ${width}x${height} did not stick (server at ${now?.width}x${now?.height}); keeping server size`)
+          return
+        }
         reconnectWithSize(width, height)
       }
     }, 2000)
   } catch (e) {
     rdpLog(`adaptive resize failed: ${String(e)}`)
     displayControlUsable = false
+    if (reconnectSizeTarget?.width === width && reconnectSizeTarget.height === height) return
     reconnectWithSize(width, height)
   }
 }
@@ -1772,7 +1869,15 @@ function onFramebufferResize() {
 
 onMounted(() => {
   onPixelRatioChange()
-  canvasObserver = new MutationObserver(onFramebufferResize)
+  canvasObserver = new MutationObserver(() => {
+    const canvas = canvasEl.value
+    if (canvas && canvas.width > 0 && canvas.height > 0) {
+      if (framebufferSize.value?.width !== canvas.width || framebufferSize.value?.height !== canvas.height) {
+        rdpLog(`canvas framebuffer size: ${canvas.width}x${canvas.height}`)
+      }
+    }
+    onFramebufferResize()
+  })
   canvasObserver.observe(canvasEl.value!, { attributes: true, attributeFilter: ['width', 'height'] })
   unsubKeyboard = Events.On('remote-desktop:keyboard', ev => onNativeKey(ev.data as NativeRdpKey))
   if (props.sessionId) currentSessionId.value = props.sessionId
@@ -1782,6 +1887,7 @@ onMounted(() => {
   unsubStatus = Events.On('session:status', (ev) => {
     const data: any = ev.data
     if (data.id !== currentSessionId.value) return
+    rdpLog(`proxy status: ${data.status} clientStatus=${status.value}`)
     switch (data.status) {
       case 'connected':
         if (data.proxyAddr) panelStore.setProxyAddr(props.panelId, data.proxyAddr)
@@ -1790,7 +1896,7 @@ onMounted(() => {
         // Backend-side teardown (proxy closed by the server side).
         if (status.value === 'connected') {
           status.value = 'disconnected'
-          teardownClient()
+          teardownClient('proxy disconnected')
         }
         break
       case 'error':
@@ -1799,7 +1905,7 @@ onMounted(() => {
         clearConnectTimer()
         status.value = 'error'
         errorMessage.value = backendErrorTextOf(data.errorMessage || '')
-        teardownClient()
+        teardownClient('proxy error')
         break
     }
   })
@@ -1852,7 +1958,7 @@ function disposeDesktop() {
   window.removeEventListener('rdp:fullscreen', onFullscreenEvent)
   unbindOwnerEvents()
   clearConnectTimer()
-  teardownClient()
+  teardownClient('component unmounted')
 }
 
 watch(() => panelStore.getPanel(props.panelId), panel => {

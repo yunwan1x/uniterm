@@ -110,6 +110,38 @@ func (a *App) StartMCP() error {
 	return srv.Start(port, cfg.AllowRemote)
 }
 
+// EnsureMCPRunning starts the MCP endpoint immediately using the persisted
+// port/allowRemote/tokens even if auto-start (cfg.Enabled) is currently false.
+// Used by explicit CLI (--start-mcp) and deep-link (uniterm://mcp/start) launches.
+func (a *App) EnsureMCPRunning() error {
+	if serverMode {
+		return nil
+	}
+	if a.localStateStore == nil {
+		return fmt.Errorf("local state store not initialized")
+	}
+	srv := a.ensureMCPServer()
+	state, err := a.localStateStore.Load()
+	if err != nil {
+		return err
+	}
+	cfg := state.MCP
+	limit := 0
+	port := mcp.DefaultPort
+	allowRemote := false
+	if cfg != nil {
+		limit = cfg.MaxConcurrentCommands
+		if cfg.Port > 0 {
+			port = cfg.Port
+		}
+		allowRemote = cfg.AllowRemote
+	}
+	session.SetMCPMaxConcurrentCommands(limit)
+	a.jobRegistry().SetMaxConcurrent(limit)
+	srv.SetTokens(a.mcpLoadTokens())
+	return srv.Start(port, allowRemote)
+}
+
 // MCPStatus_ reports endpoint state to the settings UI.
 func (a *App) GetMCPStatus() MCPStatus {
 	if a.mcpServer == nil {
@@ -628,7 +660,6 @@ func mcpTerminalAllowed(mode, kind string) bool {
 	return kind == "ssh"
 }
 
-// Both MCP modes reuse the normal session creation and frontend sizing flow.
 func (a *App) mcpConnect(connectionID string) (string, error) {
 	return a.mcpOpenTerminal(connectionID, "", "")
 }
@@ -663,15 +694,25 @@ func (a *App) mcpOpenTerminal(connectionID, terminalType, shellPath string) (str
 		config.Name = terminalType
 		config.ShellPath = shellPath
 	}
-	if !mcpTerminalAllowed(a.mcpExecMode(), terminalType) {
+	mode := a.mcpExecMode()
+	if !mcpTerminalAllowed(mode, terminalType) {
 		return "", fmt.Errorf("terminal type %s is unavailable in this execution mode", terminalType)
 	}
 	info, err := a.CreateSession(terminalType, config)
 	if err != nil {
 		return "", err
 	}
+	// Background SSH connections start at the default PTY size. Opening a
+	// terminal view later resizes the same session to fit the window.
+	background := mode == mcp.ModeBackground
+	if background {
+		if err := a.SessionStart(info.ID, config); err != nil {
+			_ = a.CloseSession(info.ID)
+			return "", err
+		}
+	}
 	a.emit("mcp:session-created", map[string]interface{}{
-		"sessionId": info.ID, "type": terminalType, "name": config.Name, "host": config.Host, "config": config,
+		"sessionId": info.ID, "type": terminalType, "name": config.Name, "host": config.Host, "config": config, "background": background,
 	})
 	return info.ID, nil
 }
