@@ -11,13 +11,6 @@ export type RdpZoom = 'adaptive' | 'stretch' | number
 export const ZOOM_FACTORS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2] as const
 export const DEFAULT_RDP_ZOOM: RdpZoom = 1
 
-export const XFCE_SCALE_FACTORS = [1, 2] as const
-export type RdpDesktopScale = 'adaptive' | typeof XFCE_SCALE_FACTORS[number]
-
-export function parseRdpDesktopScale(value: unknown): RdpDesktopScale {
-  return value === 1 || value === 2 ? value : 'adaptive'
-}
-
 // Persisted in desktopPreferences.rdpZoom as a string: 'adaptive' /
 // 'stretch' / the factor ("0.75"); absent or invalid falls back to the
 // default (100%). Numbers stay parseable across locales.

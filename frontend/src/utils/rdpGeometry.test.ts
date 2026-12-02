@@ -132,15 +132,10 @@ describe('native RandR scale bridge', () => {
     expect(Math.abs(actual - scale)).toBeLessThan(2)
   })
   it('preserves pixel dimensions and protocol limits', () => {
-    expect(rdpScaledResize(1920, 1080, 200)).toEqual([1920, 1080, 200, 254, 142])
+    expect(rdpScaledResize(1920, 1080, 200)).toEqual([1920, 1080, 200, 254, 143])
     expect(rdpScaledResize(640, 480, NaN)[2]).toBe(100)
     expect(rdpScaledResize(65534, 65534, 0).slice(3)).toEqual([10000, 10000])
     expect(rdpScaledResize(10, 10, 999).slice(2)).toEqual([500, 10, 10])
-  })
-  it.each([[640, 480], [1920, 1080], [2880, 1800]])('keeps inferred XFCE widget scale at 2× for %dx%d', (width, height) => {
-    const [, , , mmw, mmh] = rdpScaledResize(width, height, 200)
-    const inferredScale = Math.round(Math.min(width * 25.4 / mmw, height * 25.4 / mmh) / 96 * 100)
-    expect(Math.floor(inferredScale / 100)).toBe(2)
   })
   it.each([640, 642, 2512, 65534])('refreshes a same-size %s-pixel layout with a valid aligned size', width => {
     const intermediate = rdpScaleRefreshSize(width, 1384)
@@ -162,7 +157,7 @@ describe('Windows RDP isolation', () => {
   })
   it('only sends a physical-size refresh sequence for explicitly enabled xrdp', () => {
     expect(rdpResizeRequests(1920, 1080, 200, { width: 1920, height: 1080 }, true))
-      .toEqual([[1918, 1080, 200, 253, 142], [1920, 1080, 200, 254, 142]])
-    expect(rdpResizeRequests(1920, 1080, 200, null, true)).toEqual([[1920, 1080, 200, 254, 142]])
+      .toEqual([[1918, 1080, 200, 254, 143], [1920, 1080, 200, 254, 143]])
+    expect(rdpResizeRequests(1920, 1080, 200, null, true)).toEqual([[1920, 1080, 200, 254, 143]])
   })
 })

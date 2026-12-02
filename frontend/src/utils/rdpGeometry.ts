@@ -54,9 +54,7 @@ export function rdpPointerPosition(
 export function rdpScaledResize(width: number, height: number, percent: number): [number, number, number, number, number] {
   const scale = Number.isFinite(percent) ? Math.min(500, Math.max(100, Math.round(percent))) : 100
   const dpi = 96 * scale / 100
-  // Round down so the DPI inferred by XFCE reaches the requested integer
-  // scale boundary. A slightly lower value would keep GTK at 1× for 2×.
-  const millimetres = (pixels: number) => Math.max(10, Math.min(10000, Math.floor(pixels * 25.4 / dpi)))
+  const millimetres = (pixels: number) => Math.max(10, Math.min(10000, Math.round(pixels * 25.4 / dpi)))
   return [width, height, scale, millimetres(width), millimetres(height)]
 }
 

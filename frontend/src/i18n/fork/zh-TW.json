@@ -26,8 +26,6 @@
   "tableColumns.saved": "立即生效 · 儲存在目前瀏覽器",
   "conn.rdpXrdpScaleCompatibility": "xrdp 桌面縮放相容",
   "conn.rdpXrdpScaleCompatibilityHint": "僅為已設定縮放同步的 xrdp 桌面開啟。連線 Windows 遠端桌面時保持關閉。",
-  "remoteDesktop.desktopScale": "遠端桌面縮放",
-  "remoteDesktop.desktopScaleAuto": "跟隨螢幕",
   "conn.rdpGraphicsMode": "畫面模式",
   "conn.rdpGraphicsLegacy": "相容",
   "conn.rdpGraphicsSmooth": "流暢",

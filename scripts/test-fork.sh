@@ -62,9 +62,8 @@ run 'Android, Mosh and remote desktop session transports' go_tests \
 run 'Android binding classification and proxy worker lifecycle' go_tests \
   -run '^Test(MethodsCoverEveryAppMethod|BindingsFilterRemovesDeniedMethods|RDPWorkerIsolationHeaders|GatewayTLSConfiguration|IdleReaper|WorkerActivity|OldWorkerActivity|OrdinaryRequest|SessionProxy|ServeSessionProxyRelay|GetOrSpawnWorker|PostToWorker|WorkerProxy)' \
   ./backend/serverpolicy ./cmd/uniterm-gateway
-run 'Connection preferences, credential recovery and sync credential storage' go_tests \
-  -run '^Test(ConnectionStoreDesktopPreferences|InitServer|WebDAVPasswordRoundTrip|SnapshotBootstrapPush|SnapshotSilentPull|SnapshotSaltReusedAcrossPushes)' \
-  ./backend/store ./backend/credentials ./backend/sync
+run 'Credential recovery and sync credential storage' go_tests \
+  -run '^Test(InitServer|WebDAVPasswordRoundTrip|SnapshotBootstrapPush|SnapshotSilentPull|SnapshotSaltReusedAcrossPushes)' ./backend/credentials ./backend/sync
 run 'Embedded ADB library' adb_tests
 run 'KoolCenter packaging and service script syntax' router_script_checks
 
