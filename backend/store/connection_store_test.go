@@ -150,9 +150,13 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 	for _, protocol := range []string{"vnc", "rdp", "spice"} {
 		t.Run(protocol, func(t *testing.T) {
 			s := mustConnStore(t)
+			desktopScale := 0
+			if protocol == "rdp" {
+				desktopScale = 2
+			}
 			data := session.ConnectionStoreData{Connections: []session.ConnectionConfig{
 				{ID: "remembered", Type: protocol, AuthType: "password", Password: "secret",
-					DesktopPreferences: &session.DesktopPreferences{ScaleViewport: true, ViewOnly: true, ShowDotCursor: true}},
+					DesktopPreferences: &session.DesktopPreferences{ScaleViewport: true, ViewOnly: true, ShowDotCursor: true, RdpDesktopScale: desktopScale}},
 				{ID: "defaults", Type: protocol},
 			}}
 			if err := s.Save(data); err != nil {
@@ -165,7 +169,8 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			}
 			remembered, defaults := loaded.Connections[0], loaded.Connections[1]
 			if remembered.DesktopPreferences == nil || !remembered.DesktopPreferences.ScaleViewport ||
-				!remembered.DesktopPreferences.ViewOnly || !remembered.DesktopPreferences.ShowDotCursor {
+				!remembered.DesktopPreferences.ViewOnly || !remembered.DesktopPreferences.ShowDotCursor ||
+				remembered.DesktopPreferences.RdpDesktopScale != desktopScale {
 				t.Fatal("display preferences were not restored")
 			}
 			if remembered.Password != "secret" {
@@ -178,6 +183,7 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			loaded.Connections[0].DesktopPreferences.ScaleViewport = false
 			loaded.Connections[0].DesktopPreferences.ViewOnly = false
 			loaded.Connections[0].DesktopPreferences.ShowDotCursor = false
+			loaded.Connections[0].DesktopPreferences.RdpDesktopScale = 0
 			if err := reader.Save(loaded); err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +193,8 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			}
 			remembered = loaded.Connections[0]
 			if remembered.DesktopPreferences == nil || remembered.DesktopPreferences.ScaleViewport ||
-				remembered.DesktopPreferences.ViewOnly || remembered.DesktopPreferences.ShowDotCursor {
+				remembered.DesktopPreferences.ViewOnly || remembered.DesktopPreferences.ShowDotCursor ||
+				remembered.DesktopPreferences.RdpDesktopScale != 0 {
 				t.Fatal("turning display preferences off did not persist")
 			}
 		})

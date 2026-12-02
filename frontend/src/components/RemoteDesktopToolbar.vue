@@ -25,6 +25,7 @@
         :teleported="false"
         :disabled="disabled"
         :allow-fit="allowFit"
+        :native-scale="nativeScale"
         @update:model-value="value => { emit('update:zoom', value); focusDesktop() }"
       />
     </label>
@@ -83,6 +84,7 @@ withDefaults(defineProps<{
   port: number
   resolution?: string
   zoom: RdpZoom
+  nativeScale?: boolean
   // Whether the fit ('自适应') zoom entry is offered; RDP adaptive
   // resolution already fills the pane, so it hides the entry.
   allowFit?: boolean

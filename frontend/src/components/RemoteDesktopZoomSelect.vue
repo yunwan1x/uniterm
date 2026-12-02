@@ -6,12 +6,13 @@
     :disabled="disabled"
     :teleported="teleported"
     :fit-input-width="false"
-    :aria-label="t('remoteDesktop.scale')"
+    :aria-label="t(nativeScale ? 'remoteDesktop.desktopScale' : 'remoteDesktop.scale')"
+    :title="nativeScale ? t('remoteDesktop.desktopScale') : undefined"
     @update:model-value="onChange"
   >
-    <el-option v-if="allowFit" :value="'adaptive'" :label="t('remoteDesktop.zoomFit')" />
-    <el-option v-if="allowFit && allowStretch" :value="'stretch'" :label="t('remoteDesktop.zoomStretch')" />
-    <el-option v-for="z in ZOOM_FACTORS" :key="z" :value="z" :label="`${Math.round(z * 100)}%`" />
+    <el-option v-if="nativeScale || allowFit" :value="'adaptive'" :label="t(nativeScale ? 'remoteDesktop.desktopScaleAuto' : 'remoteDesktop.zoomFit')" />
+    <el-option v-if="!nativeScale && allowFit && allowStretch" :value="'stretch'" :label="t('remoteDesktop.zoomStretch')" />
+    <el-option v-for="z in nativeScale ? XFCE_SCALE_FACTORS : ZOOM_FACTORS" :key="z" :value="z" :label="`${Math.round(z * 100)}%`" />
   </el-select>
 </template>
 
@@ -23,11 +24,12 @@
 // teleported=false keeps the dropdown inside the fullscreen element (a body
 // portal is invisible while requestFullscreen is active).
 import { useI18n } from '../i18n'
-import { ZOOM_FACTORS } from '../utils/rdpZoom'
+import { XFCE_SCALE_FACTORS, ZOOM_FACTORS } from '../utils/rdpZoom'
 import type { RdpZoom } from '../utils/rdpZoom'
 
 withDefaults(defineProps<{
   modelValue: RdpZoom
+  nativeScale?: boolean
   disabled?: boolean
   allowFit?: boolean
   // noVNC maps pointers through a single uniform scale, so it hides the

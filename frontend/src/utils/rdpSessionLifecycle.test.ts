@@ -3,6 +3,9 @@ import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { qualityExtensions } from './rdpQuality'
+import { adaptiveRdpSize, rdpResizeRequests } from './rdpGeometry'
+import { adaptiveSizeRatio } from './rdpZoom'
+import { XrdpScaleRefresh } from './xrdpScaleRefresh'
 
 // Exercise the component's actual lifecycle functions without mounting its
 // unrelated dialogs/stores/native bindings. No copied implementation is tested.
@@ -14,6 +17,7 @@ const names = new Set([
   'clearConnectTimer', 'splitDomainUser', 'requestFallbackReconnect',
   'finishReconnect', 'reconnectWithSize', 'retryWithSecurityFallback',
   'requestAdaptiveResize', 'onFramebufferResize',
+  'adaptiveDesktopSize', 'framebufferZoom', 'desktopScalePercent', 'sendScaledResize',
 ])
 const functions = ast.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && names.has(node.name?.text ?? ''),
@@ -56,7 +60,9 @@ function fixture() {
     xrdpScaleRefresh: { observe: vi.fn(), pending: false },
     displayControlUsable: null, clearScaleSync: () => {}, rdpLog: vi.fn(),
     activeQuality: ref('balanced'), activeGraphicsMode: ref('gfx'),
-    activeResolution: ref('fixed'), zoom: ref(1), localScalePercent: () => 100,
+    activeResolution: ref('fixed'), zoom: ref(1), nativeDesktopScaling: ref(false),
+    displayPixelRatio: ref(1), desktopScale: ref('adaptive'), viewportEl: ref(null),
+    adaptiveRdpSize, adaptiveSizeRatio, rdpResizeRequests,
     isAdaptive: () => false, resolveSecurityMode: () => 'nla-prefer',
     avcFallbackAttempted: false, workerFallbackAttempted: false, canvasFallbackAttempted: false,
     securityFallbackAttempted: false, wasmModule: null,
@@ -101,7 +107,7 @@ describe('RDP session lifecycle recovery', () => {
     c.canvasEl.value = { width: 300, height: 150 }
     c.currentDesktopSize = () => c.canvasEl.value
     c.adaptiveDesktopSize = () => desktop
-    c.localScalePercent = () => 150
+    c.displayPixelRatio.value = 1.5
     c.sendScaledResize = vi.fn()
     c.scheduleScaleSync = vi.fn()
     c.onContainerResize.mockImplementation(() => c.requestAdaptiveResize())
@@ -126,12 +132,49 @@ describe('RDP session lifecycle recovery', () => {
     c.currentDesktopSize = c.adaptiveDesktopSize = () => viewport
     c.framebufferSize.value = viewport
     c.lastResizeRequest = { width: 1734, height: 1090 }
-    c.lastScaleRequest = c.localScalePercent()
+    c.lastScaleRequest = c.desktopScalePercent()
     c.xrdpScaleRefresh.pending = true
     c.sendScaledResize = vi.fn()
     c.requestAdaptiveResize()
     c.requestAdaptiveResize()
     expect(c.sendScaledResize).toHaveBeenCalledExactlyOnceWith(1732, 1090, 100)
+  })
+
+  it('switches XFCE between 1× and 2× at the same Retina framebuffer size', () => {
+    const { c } = fixture()
+    const desktop = { width: 2560, height: 1440 }
+    const resize = vi.fn()
+    c.props.config.rdpXrdpScaleCompatibility = true
+    c.session = { resize }
+    c.isAdaptive = () => true
+    c.nativeDesktopScaling.value = true
+    c.floating = c.mobileKbOpen = ref(false)
+    c.displayPixelRatio.value = 2
+    c.desktopScale.value = 1
+    c.zoom.value = 2 // A saved client-side zoom does not reduce the framebuffer here.
+    c.viewportEl.value = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) }
+    c.currentDesktopSize = () => desktop
+    c.framebufferSize.value = desktop
+    c.xrdpScaleRefresh = new XrdpScaleRefresh(layout => resize(...layout))
+
+    expect(c.adaptiveDesktopSize()).toEqual(desktop)
+    c.requestAdaptiveResize()
+    c.xrdpScaleRefresh.observe(2558, 1440)
+    c.xrdpScaleRefresh.observe(2560, 1440)
+    expect(resize.mock.calls.map(args => args.slice(0, 3))).toEqual([[2558, 1440, 100], [2560, 1440, 100]])
+
+    resize.mockClear()
+    c.desktopScale.value = 2
+    c.requestAdaptiveResize()
+    c.xrdpScaleRefresh.observe(2558, 1440)
+    c.xrdpScaleRefresh.observe(2560, 1440)
+    expect(resize.mock.calls.map(args => args.slice(0, 3))).toEqual([[2558, 1440, 200], [2560, 1440, 200]])
+    expect(c.framebufferZoom()).toBe(1)
+
+    c.desktopScale.value = 'adaptive'
+    expect(c.desktopScalePercent()).toBe(200)
+    c.nativeDesktopScaling.value = false
+    expect(c.adaptiveDesktopSize()).toEqual({ width: 1280, height: 720 })
   })
 
   it.each([

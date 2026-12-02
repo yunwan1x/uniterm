@@ -1,6 +1,6 @@
 import { computed, ref, watch } from 'vue'
 import { useConnectionStore } from '../stores/connectionStore'
-import { DEFAULT_RDP_ZOOM, parseRdpZoom, serializeRdpZoom } from '../utils/rdpZoom'
+import { DEFAULT_RDP_ZOOM, parseRdpDesktopScale, parseRdpZoom, serializeRdpZoom } from '../utils/rdpZoom'
 import type { RdpZoom } from '../utils/rdpZoom'
 import type { ConnectionConfig } from '../types/session'
 
@@ -13,18 +13,20 @@ export function useRemoteDesktopPreferences(config: () => ConnectionConfig | nul
   // legacy boolean scaleViewport (true → fit) for connections saved before
   // the zoom selector existed.
   const zoom = ref<RdpZoom>(parseRdpZoom(saved?.rdpZoom ?? (saved?.scaleViewport ? 'adaptive' : DEFAULT_RDP_ZOOM)))
+  const desktopScale = ref(parseRdpDesktopScale(saved?.rdpDesktopScale))
   // Fit-mode flag kept for protocols/components that branch on it (noVNC
   // scaleViewport property, canvas fit classes).
   const scaleViewport = computed(() => zoom.value === 'adaptive')
   const viewOnly = ref(saved?.viewOnly ?? false)
   const showDotCursor = ref(saved?.showDotCursor ?? false)
 
-  watch([zoom, viewOnly, showDotCursor], ([z, readOnly, cursor]) => {
+  watch([zoom, desktopScale, viewOnly, showDotCursor], ([z, scale, readOnly, cursor]) => {
     const connection = config()
     if (!connection) return
     const desktopPreferences = {
       scaleViewport: z === 'adaptive',
       rdpZoom: serializeRdpZoom(z),
+      rdpDesktopScale: scale === 'adaptive' ? undefined : scale,
       viewOnly: readOnly,
       showDotCursor: cursor,
     }
@@ -33,5 +35,5 @@ export function useRemoteDesktopPreferences(config: () => ConnectionConfig | nul
     void connectionStore.update(connection.id, { desktopPreferences })
   }, { flush: 'sync' })
 
-  return { zoom, scaleViewport, viewOnly, showDotCursor }
+  return { zoom, desktopScale, scaleViewport, viewOnly, showDotCursor }
 }

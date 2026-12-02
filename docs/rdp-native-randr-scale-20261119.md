@@ -6,9 +6,15 @@ keep the original three-argument resize call and never schedule the temporary
 resize. Enable this option explicitly only for configured xrdp/XFCE servers.
 The setting is saved with the connection and resets to false for new forms.
 
-When enabled, UniTerm sends its existing local scale percent and corresponding virtual monitor
-millimetres through the public IronRDP resize API. DPI = 96 * scale / 100;
-mm = round(pixels * 25.4 / DPI), bounded to the protocol range 10..10000 mm.
+With this option and adaptive resolution enabled, the status bar and fullscreen
+toolbar offer remote desktop scale. Follow display uses the local pixel ratio.
+Choose 100% or 200% to request XFCE's 1× or 2× widget scale for this connection.
+The canvas keeps one remote framebuffer pixel per local physical pixel.
+
+UniTerm sends the scale and corresponding virtual monitor millimetres through the
+IronRDP resize API. DPI = 96 * scale / 100. The physical size in millimetres is
+`floor(pixels * 25.4 / DPI)`, bounded to 10..10000 mm. Rounding down prevents
+the inferred DPI from falling below a GTK integer scale threshold.
 This lets unmodified xrdp/xorgxrdp expose the requested scale as RandR physical DPI.
 The server-side external XFCE helper translates RandR notifications to xfconf.
 No xrdp source patch or private X11 property is required.
