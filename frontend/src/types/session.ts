@@ -31,7 +31,9 @@ export interface ConnectionConfig {
   id: string
   name: string
   remark?: string
-  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'android' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'workspace'
+  /** Optional preset tab colour key (red/orange/yellow/green/cyan/blue/purple). Empty = no tint. */
+  color?: string
+  type: 'ssh' | 'telnet' | 'mosh' | 'rdp' | 'android' | 'vnc' | 'spice' | 'database' | 'redis' | 'mongodb' | 'elasticsearch' | 'opensearch' | 'local' | 'wsl' | 'wsl-file' | 'local-file' | 'sftp' | 'scp' | 'monitor' | 'ftp' | 'serial' | 'smb' | 'webdav' | 's3' | 'tcp' | 'k8s' | 'container' | 'container-file' | 'x11-desktop' | 'web' | 'workspace'
   host: string
   port: number
   user: string
@@ -117,6 +119,11 @@ export interface ConnectionConfig {
   postLoginExpectSteps?: PostLoginExpectStep[]
   // SSH tunnel: reference to an existing SSH connection used as a jump host
   tunnelSSHConnId?: string
+  // Web (embedded browser tab). The target URL lives in the shared host
+  // field (optional: empty opens a blank tab with a manual address bar);
+  // webInsecureTls skips verification of self-signed appliance certificates.
+  // Proxy egress reuses tunnelSSHConnId (the shared SSH tunnel field).
+  webInsecureTls?: boolean
   // Initial terminal size reported by the frontend BEFORE the SSH/local PTY
   // is created. Without this the backend starts the remote shell with the
   // default 80x24 and Claude Code (or any TUI app) draws tables at that

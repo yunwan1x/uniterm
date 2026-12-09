@@ -649,6 +649,16 @@
 
           <div class="setting-card">
             <div class="setting-info">
+              <div class="setting-title">{{ t('settings.passwordPromptOffer') }}</div>
+              <div class="setting-desc">{{ t('settings.passwordPromptOfferDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-switch :model-value="settingsStore.settings.terminal.passwordPromptOffer ?? true" @update:model-value="(v: boolean) => { settingsStore.settings.terminal.passwordPromptOffer = v; settingsStore.save() }" />
+            </div>
+          </div>
+
+          <div class="setting-card">
+            <div class="setting-info">
               <div class="setting-title">{{ t('settings.smartCompletion') }}</div>
               <div class="setting-desc">{{ t('settings.smartCompletionDesc') }}</div>
             </div>
@@ -791,6 +801,30 @@
                   <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
                     <el-button :aria-label="t('settings.browse')" @click="pickZmodemDownloadDir">
                       <el-icon><FolderOpen :size="'1rem'" /></el-icon>
+                    </el-button>
+                  </el-tooltip>
+                </template>
+              </el-input>
+            </div>
+          </div>
+
+          <div v-if="!isMobile && !webServerMode" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.sftpDownloadDir') }}</div>
+              <div class="setting-desc">{{ t('settings.sftpDownloadDirDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input
+                v-model="settingsStore.settings.terminal.sftpDownloadDir"
+                :placeholder="t('settings.sftpDownloadDirPlaceholder')"
+                class="dir-input"
+                @change="settingsStore.save()"
+                clearable
+              >
+                <template #append>
+                  <el-tooltip v-if="!webServerMode" :content="t('settings.browse')" placement="top">
+                    <el-button :aria-label="t('settings.browse')" @click="pickSftpDownloadDir">
+                      <el-icon><FolderOpen :size="16" /></el-icon>
                     </el-button>
                   </el-tooltip>
                 </template>
@@ -1130,7 +1164,7 @@
         <template v-for="cat in shortcutCategories" :key="cat.key">
           <div class="table-controls-row">
             <h2 class="section-title">{{ t(cat.label) }}</h2>
-            <TableColumnPicker :table-key="'SettingsTab:native0'" :columns="[{ key: '0', label: t('shortcut.colFunction'), required: true }, { key: '1', label: t('shortcut.colBinding') }, { key: '2', label: t('shortcut.colActions') }]" />
+            <TableColumnPicker :table-key="'SettingsTab:native0'" :columns="[{ key: '0', label: t('shortcut.colFunction'), required: true }, { key: '1', label: t('shortcut.colBinding') }, { key: '2', label: t('common.actions') }]" />
           </div>
 
 <table class="kb-table">
@@ -1138,7 +1172,7 @@
               <tr>
                 <th>{{ t('shortcut.colFunction') }}</th>
                 <th v-if="columnIsVisible('SettingsTab:native0', '1')">{{ t('shortcut.colBinding') }}</th>
-                <th v-if="columnIsVisible('SettingsTab:native0', '2')">{{ t('shortcut.colActions') }}</th>
+                <th v-if="columnIsVisible('SettingsTab:native0', '2')">{{ t('common.actions') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -1157,7 +1191,7 @@
                       v-if="rebindingTabSwitch"
                       @click="stopRebind()"
                     >
-                      {{ t('shortcut.cancel') }}
+                      {{ t('common.cancel') }}
                     </el-button>
                     <el-button
                       v-if="rebindingTabSwitch"
@@ -1189,7 +1223,7 @@
                       v-if="rebindingPanelSwitch"
                       @click="stopRebind()"
                     >
-                      {{ t('shortcut.cancel') }}
+                      {{ t('common.cancel') }}
                     </el-button>
                     <el-button
                       v-if="rebindingPanelSwitch"
@@ -1227,7 +1261,7 @@
 
                     @click="stopRebind()"
                   >
-                    {{ t('shortcut.cancel') }}
+                    {{ t('common.cancel') }}
                   </el-button>
                   <el-button
                     v-if="rebindingAction === action"
@@ -1255,14 +1289,14 @@
         <template v-if="!webServerMode">
         <div class="table-controls-row">
           <h2 class="section-title">{{ t('shortcut.globalHotkeys') }}</h2>
-          <TableColumnPicker :table-key="'SettingsTab:native1'" :columns="[{ key: '0', label: t('shortcut.colFunction'), required: true }, { key: '1', label: t('shortcut.colBinding') }, { key: '2', label: t('shortcut.colActions') }]" />
+          <TableColumnPicker :table-key="'SettingsTab:native1'" :columns="[{ key: '0', label: t('shortcut.colFunction'), required: true }, { key: '1', label: t('shortcut.colBinding') }, { key: '2', label: t('common.actions') }]" />
         </div>
         <table class="kb-table">
           <thead>
             <tr>
               <th>{{ t('shortcut.colFunction') }}</th>
               <th v-if="columnIsVisible('SettingsTab:native1', '1')">{{ t('shortcut.colBinding') }}</th>
-              <th v-if="columnIsVisible('SettingsTab:native1', '2')">{{ t('shortcut.colActions') }}</th>
+              <th v-if="columnIsVisible('SettingsTab:native1', '2')">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -1280,7 +1314,7 @@
                   v-if="rebindingTrayHotkey"
                   @click="stopRebind()"
                 >
-                  {{ t('shortcut.cancel') }}
+                  {{ t('common.cancel') }}
                 </el-button>
                 <el-button
                   v-if="rebindingTrayHotkey"
@@ -1339,6 +1373,27 @@
                 <el-option :label="t('settings.summaryModelCurrent')" value="" />
                 <el-option v-for="model in settingsStore.settings.ai.models" :key="model.id" :label="model.name" :value="model.id" />
               </el-select>
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.aiRetryCount') }}</div>
+              <div class="setting-desc">{{ t('settings.aiRetryDesc') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input-number v-model="settingsStore.settings.ai.retryCount"
+                :aria-label="t('settings.aiRetryCount')" :min="0" :max="10" :precision="0" :value-on-clear="5"
+                controls-position="right" @change="settingsStore.save()" />
+            </div>
+          </div>
+          <div class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.aiRetryInterval') }}</div>
+            </div>
+            <div class="setting-control">
+              <el-input-number v-model="settingsStore.settings.ai.retryIntervalSeconds"
+                :aria-label="t('settings.aiRetryInterval')" :min="0" :max="3600" :precision="0" :value-on-clear="2"
+                controls-position="right" @change="settingsStore.save()" />
             </div>
           </div>
           <div class="setting-card">
@@ -1485,6 +1540,16 @@
                   </div>
                 </el-option>
               </el-select>
+            </div>
+          </div>
+
+          <div v-if="mcp.execMode === 'foreground'" class="setting-card">
+            <div class="setting-info">
+              <div class="setting-title">{{ t('settings.mcpFocusNewTab') }}</div>
+              <div class="setting-desc">{{ t('settings.mcpFocusNewTabDesc') }}</div>
+            </div>
+            <div class="setting-control switch-control">
+              <el-switch v-model="mcp.focusNewTab" :loading="mcpSaving" :disabled="mcpSaving" @change="saveMcp()" />
             </div>
           </div>
 
@@ -1655,9 +1720,9 @@
         </template>
       </el-form>
       <template #footer>
-        <el-button :disabled="mcpClientSaving || mcpClientTesting" @click="showMcpClientForm = false">{{ t('settings.cancel') }}</el-button>
+        <el-button :disabled="mcpClientSaving || mcpClientTesting" @click="showMcpClientForm = false">{{ t('common.cancel') }}</el-button>
         <el-button :loading="mcpClientTesting" :disabled="mcpClientSaving || !canAddMcpClient" @click="testMcpClientForm">{{ t('settings.mcpClientTest') }}</el-button>
-        <el-button type="primary" :loading="mcpClientSaving" :disabled="!canAddMcpClient || mcpClientTesting" @click="submitMcpClient">{{ t('settings.save') }}</el-button>
+        <el-button type="primary" :loading="mcpClientSaving" :disabled="!canAddMcpClient || mcpClientTesting" @click="submitMcpClient">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -1708,7 +1773,7 @@
             <el-option label="OpenAI Chat Completions API" value="openai" />
             <el-option label="OpenAI Responses API" value="responses" />
             <el-option label="ChatGPT plan (sign in)" value="chatgpt" />
-            <el-option label="GitHub Copilot (sign in)" value="copilot" />
+            <el-option :label="t('settings.copilotProviderOption')" value="copilot" />
           </el-select>
         </el-form-item>
         <el-form-item v-if="modelForm.protocol !== 'chatgpt' && modelForm.protocol !== 'copilot'" :label="t('settings.modelBaseURL')">
@@ -1750,26 +1815,26 @@
             </el-button>
           </div>
         </el-form-item>
-        <el-form-item v-if="modelForm.protocol === 'copilot'" label="GitHub Copilot account">
+        <el-form-item v-if="modelForm.protocol === 'copilot'" :label="t('settings.copilotAccount')">
           <div class="inline-add-row">
             <el-select
               v-model="modelForm.copilotAccountID"
               filterable
               :disabled="!copilotDesktopAvailable"
               style="flex: 1; min-width: 0"
-              placeholder="Select a signed-in GitHub account"
+              :placeholder="t('settings.copilotSelectAccount')"
               @focus="loadCopilotAccounts"
             >
               <el-option
                 v-for="account in copilotAccounts"
                 :key="account.id"
-                :label="`${account.login || account.label || 'GitHub'}${account.usableForInference ? '' : ' — unavailable for Copilot'}`"
+                :label="`${account.login || account.label || 'GitHub'}${account.usableForInference ? '' : ' — ' + t('settings.copilotUnavailable')}`"
                 :value="account.id"
                 :disabled="!account.usableForInference"
               />
             </el-select>
             <el-button :disabled="!copilotDesktopAvailable || copilotSigningIn || copilotDisconnecting" :loading="copilotSigningIn" @click="beginCopilotSignIn">
-              Sign in
+              {{ t('settings.chatgptSignIn') }}
             </el-button>
             <el-button
               v-if="modelForm.copilotAccountID"
@@ -1777,18 +1842,24 @@
               :loading="copilotDisconnecting"
               @click="disconnectCopilotAccount(modelForm.copilotAccountID)"
             >
-              Sign out
+              {{ t('settings.chatgptSignOut') }}
             </el-button>
           </div>
           <div v-if="!copilotDesktopAvailable" class="setting-desc">
-            GitHub Copilot sign-in is available in the Windows, macOS, and Linux desktop apps only.
+            {{ t('settings.copilotDesktopOnly') }}
           </div>
           <div v-if="copilotLoginChallenge" class="setting-desc">
-            <span>Open {{ copilotLoginChallenge.verificationUri }} and enter code <strong>{{ copilotLoginChallenge.userCode }}</strong>.</span>
-            <el-button link type="primary" :disabled="copilotSigningIn" :loading="copilotSigningIn" @click="completeCopilotSignIn">
-              I have authorized this device
+            <span>{{ t('settings.copilotOpenDevicePage', { uri: copilotLoginChallenge.verificationUri, code: copilotLoginChallenge.userCode }) }}
+              <el-button size="small" @click.stop="copyCopilotCode">{{ copilotCodeCopied ? t('settings.copilotCopied') : t('common.copy') }}</el-button>
+            </span>
+            <el-button size="small" type="primary" :disabled="copilotSigningIn" :loading="copilotSigningIn" @click="completeCopilotSignIn">
+              {{ t('settings.copilotAuthorized') }}
             </el-button>
           </div>
+        </el-form-item>
+        <el-form-item :label="t('settings.modelRequestTimeout')">
+          <el-input-number v-model="modelForm.requestTimeoutSeconds" :min="1" :max="MAX_AI_REQUEST_TIMEOUT_SECONDS" :step="60" :precision="0" controls-position="right" />
+          <span class="setting-desc" style="margin-left: 0.5rem">{{ t('tunnels.seconds') }}</span>
         </el-form-item>
         <el-form-item :label="t('settings.modelUserAgent')">
           <el-select v-model="modelForm.userAgent" style="width: 100%" filterable allow-create>
@@ -1857,8 +1928,8 @@
         </el-form-item>
       </el-form>
       <template #footer>
-        <el-button @click="showModelForm = false">{{ t('settings.cancel') }}</el-button>
-        <el-button type="primary" @click="saveModel">{{ t('settings.save') }}</el-button>
+        <el-button @click="showModelForm = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="saveModel">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -1937,6 +2008,7 @@ const { columnIsVisible, columnTableRefs, bindColumnTable, refreshColumnLayout }
 import { ref, reactive, watch, computed, onMounted, onUnmounted, onActivated } from 'vue'
 import { Settings, Monitor, MessageCircleMore, Info, RefreshCw, Pencil, Copy, Trash2, Globe, Keyboard, Plus, BookOpen, Wrench, SquareSlash, FolderOpen, Key, Network, ArrowRightLeft, ChevronLeft, ChevronRight, ChevronDown, Plug, Server, HardDrive } from '@lucide/vue'
 import { msg } from '../services/message'
+import { writeClipboard } from '../composables/useClipboardWrite'
 import { isWebServerMode, openExternalUrl, pickAndStageLocalFileInBrowser } from '../services/webSftpBridge'
 
 // Headless server deployments hide OS-bound features (window controls,
@@ -1963,6 +2035,7 @@ import CommandsManager from './CommandsManager.vue'
 import GitHubLogo from './icons/GitHubLogo.vue'
 import GiteeLogo from './icons/GiteeLogo.vue'
 import type { AIModelConfig, ShortcutAction, KeyBinding, KeyboardSettings } from '../types/settings'
+import { DEFAULT_AI_REQUEST_TIMEOUT_SECONDS, MAX_AI_REQUEST_TIMEOUT_SECONDS, normalizeAIRequestTimeoutSeconds } from '../types/settings'
 import { DEFAULT_MCP_SETTINGS } from '../types/mcp'
 import type { MCPStatus } from '../types/mcp'
 import MCPSetupDialog from './MCPSetupDialog.vue'
@@ -2337,6 +2410,7 @@ async function saveMcp() {
         port: mcpPort.value,
         policy: mcp.policy,
         execMode: mcp.execMode || 'background',
+        focusNewTab: mcp.focusNewTab ?? false,
         maxConcurrentCommands: mcp.maxConcurrentCommands,
       },
     })
@@ -2679,6 +2753,23 @@ async function pickZmodemDownloadDir() {
   }
 }
 
+async function pickSftpDownloadDir() {
+  if (webServerMode.value) {
+    msg.info(t('web.dirPickerUnavailable'))
+    return
+  }
+  try {
+    const current = settingsStore.settings.terminal.sftpDownloadDir
+    const chosen = await OpenDirectoryDialog(...(current ? [current] : []))
+    if (chosen) {
+      settingsStore.settings.terminal.sftpDownloadDir = chosen
+      await settingsStore.save()
+    }
+  } catch (e: any) {
+    msg.error(String(e?.message ?? e))
+  }
+}
+
 watch(() => settingsStore.openCategory, (cat) => {
   if (cat && (cat === 'basic' || cat === 'terminal' || cat === 'ai' || cat === 'sync' || cat === 'about' || (cat === 'keyboard' && !isMobile) || cat === 'identities' || cat === 'proxies' || (cat === 'tunnels' && !webServerMode.value))) {
     settingsStore.activeCategory = cat
@@ -2717,7 +2808,7 @@ const shortcutCategories = computed<{ key: string; label: string; actions: Short
   {
     key: 'terminal',
     label: 'shortcut.catTerminal',
-    actions: ['focusTerminal', 'copy', 'paste', 'terminalSearch', 'zoomFontIn', 'zoomFontOut', 'toggleLineNumbers', 'toggleTimestamps', 'resetOutput', 'clearScrollback'],
+    actions: ['focusTerminal', 'copy', 'paste', 'interrupt', 'terminalSearch', 'zoomFontIn', 'zoomFontOut', 'toggleLineNumbers', 'toggleTimestamps', 'resetOutput', 'clearScrollback'],
   },
 ])
 
@@ -2727,10 +2818,15 @@ function bindingDisplay(action: ShortcutAction): string {
   return formatKeyBinding(b, isMac.value)
 }
 
+// Actions without a DEFAULT_KEYBOARD entry are opt-in: their default is the
+// cleared binding, so a set binding counts as non-default (the reset button
+// shows) and reset clears it back to unbound.
+const CLEARED_BINDING: KeyBinding = { ctrl: false, shift: false, alt: false, key: '' }
+
 function isDefaultBinding(action: ShortcutAction): boolean {
   const current = settingsStore.settings.keyboard[action]
-  const def = DEFAULT_KEYBOARD[action]
-  if (!current || !def) return true
+  const def = DEFAULT_KEYBOARD[action] ?? CLEARED_BINDING
+  if (!current) return true
   return current.ctrl === def.ctrl && current.shift === def.shift
     && current.alt === def.alt && current.key === def.key
 }
@@ -2738,7 +2834,7 @@ function isDefaultBinding(action: ShortcutAction): boolean {
 function resetBinding(action: ShortcutAction) {
   settingsStore.settings.keyboard = {
     ...settingsStore.settings.keyboard,
-    [action]: { ...DEFAULT_KEYBOARD[action] }
+    [action]: { ...(DEFAULT_KEYBOARD[action] ?? CLEARED_BINDING) }
   }
   settingsStore.save()
 }
@@ -3238,6 +3334,7 @@ const modelForm = reactive({
   chatGPTAccountID: '' as string,
   copilotAccountID: '' as string,
   userAgent: 'uniTerm' as string,
+  requestTimeoutSeconds: DEFAULT_AI_REQUEST_TIMEOUT_SECONDS,
   proxyId: '' as string,
   sessionHeader: '' as string,
 })
@@ -3335,6 +3432,24 @@ const copilotAccounts = ref<CopilotAccountSummary[]>([])
 const copilotSigningIn = ref(false)
 const copilotDisconnecting = ref(false)
 const copilotLoginChallenge = ref<CopilotLoginChallenge | null>(null)
+const copilotCodeCopied = ref(false)
+
+// CopyCopilotCode copies the device code so the user can paste it on
+// github.com/login/device instead of retyping it.
+async function copyCopilotCode() {
+  const challenge = copilotLoginChallenge.value
+  if (!challenge?.userCode) return
+  try {
+    if (await writeClipboard(challenge.userCode)) {
+      copilotCodeCopied.value = true
+      setTimeout(() => { copilotCodeCopied.value = false }, 2000)
+    } else {
+      ElMessage.error(t('settings.copilotCopyFailed'))
+    }
+  } catch (error) {
+    ElMessage.error(String(error))
+  }
+}
 const copilotAccountIDsBeforeLogin = ref<string[]>([])
 const selectedCopilotAccount = computed(() =>
   copilotAccounts.value.find(account => account.id === modelForm.copilotAccountID),
@@ -3381,9 +3496,9 @@ async function completeCopilotSignIn() {
     copilotLoginChallenge.value = null
     if (account) {
       modelForm.copilotAccountID = account.id
-      msg.success('GitHub Copilot account connected')
+      msg.success(t('settings.copilotConnected'))
     } else {
-      msg.warning('Signed in, but this GitHub account is not available for Copilot inference.')
+      msg.warning(t('settings.copilotNotUsable'))
     }
   } catch (error: any) {
     msg.error(backendErrorText(error))
@@ -3396,23 +3511,23 @@ async function disconnectCopilotAccount(accountID: string) {
   if (!copilotDesktopAvailable.value) return
   try {
     await ElMessageBox.confirm(
-      'This removes the account from the shared Copilot profile and may sign it out in other apps using that profile. Continue?',
-      'Sign out of GitHub Copilot',
+      t('settings.copilotSignOutConfirm'),
+      t('settings.copilotSignOutTitle'),
     )
     copilotDisconnecting.value = true
     await DisconnectCopilotAccount(accountID)
     const refreshed = await loadCopilotAccounts()
     if (!refreshed) {
-      msg.error('Could not refresh GitHub Copilot accounts')
+      msg.error(t('settings.copilotRefreshFailed'))
       return
     }
     const stillUsable = copilotAccounts.value.find(account => account.id === accountID)?.usableForInference ?? false
     if (stillUsable) {
-      msg.error('GitHub Copilot account is still available after sign-out')
+      msg.error(t('settings.copilotStillAvailable'))
       return
     }
     if (modelForm.copilotAccountID === accountID) modelForm.copilotAccountID = ''
-    msg.success('Signed out of GitHub Copilot')
+    msg.success(t('settings.copilotSignedOutOk'))
   } catch (error: any) {
     if (error !== 'cancel' && error !== 'close') msg.error(backendErrorText(error))
   } finally {
@@ -3453,12 +3568,12 @@ const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
     name: 'OpenAI',
     endpoints: [
       { labelKey: EP_PAYG, protocol: 'openai', baseURL: 'https://api.openai.com/v1' },
-      { label: 'ChatGPT plan', protocol: 'chatgpt', baseURL: '' },
+      { labelKey: 'settings.chatgptPlan', protocol: 'chatgpt', baseURL: '' },
     ],
   },
   github: {
     name: 'GitHub Copilot',
-    endpoints: [{ label: 'Copilot plan', protocol: 'copilot', baseURL: '' }],
+    endpoints: [{ labelKey: 'settings.copilotPlan', protocol: 'copilot', baseURL: '' }],
   },
   anthropic: {
     name: 'Anthropic',
@@ -3651,7 +3766,7 @@ function editModel(model: AIModelConfig) {
   selectedProvider.value = 'custom'
   testResult.value = null
   testError.value = ''
-  Object.assign(modelForm, { ...model })
+  Object.assign(modelForm, { ...model, requestTimeoutSeconds: normalizeAIRequestTimeoutSeconds(model.requestTimeoutSeconds) })
   showModelForm.value = true
 }
 
@@ -3682,6 +3797,7 @@ function duplicateModel(model: AIModelConfig) {
 }
 
 function saveModel() {
+  modelForm.requestTimeoutSeconds = normalizeAIRequestTimeoutSeconds(modelForm.requestTimeoutSeconds)
   if (editingModel.value) {
     settingsStore.updateModel(editingModel.value.id, { ...modelForm })
   } else {
@@ -3696,7 +3812,8 @@ function saveModel() {
       copilotAccountID: modelForm.copilotAccountID || undefined,
       userAgent: modelForm.userAgent || undefined,
       proxyId: modelForm.proxyId || undefined,
-      sessionHeader: modelForm.sessionHeader || undefined
+      sessionHeader: modelForm.sessionHeader || undefined,
+      requestTimeoutSeconds: modelForm.requestTimeoutSeconds
     })
   }
   showModelForm.value = false
@@ -3714,6 +3831,7 @@ function resetModelForm() {
   modelForm.chatGPTAccountID = ''
   modelForm.copilotAccountID = ''
   modelForm.userAgent = 'uniTerm'
+  modelForm.requestTimeoutSeconds = DEFAULT_AI_REQUEST_TIMEOUT_SECONDS
   modelForm.proxyId = ''
   modelForm.sessionHeader = ''
   modelSuggestions.value = []
@@ -3778,7 +3896,12 @@ async function testConnection() {
   testError.value = ''
   try {
     const testMsg = JSON.stringify({
+      // Issue #1738: probe mode — the backend only waits for the first stream
+      // event, so reasoning models (e.g. Kimi For Coding) pass without having
+      // to fit a completion into the tiny max_tokens budget.
+      _uniterm_connectivity_probe: true,
       model: modelForm.model,
+      request_timeout_seconds: normalizeAIRequestTimeoutSeconds(modelForm.requestTimeoutSeconds),
       max_tokens: 10,
       system: 'Reply with exactly the word: ok',
       messages: [{ role: 'user', content: 'Say ok' }]
@@ -3855,7 +3978,7 @@ async function onToggleSystemTitleBar(v: boolean) {
     await ElMessageBox.confirm(
       t('settings.titleBarRestartMsg'),
       t('settings.titleBarRestartTitle'),
-      { confirmButtonText: t('settings.restartNow'), cancelButtonText: t('conn.cancel'), type: 'warning' }
+      { confirmButtonText: t('settings.restartNow'), cancelButtonText: t('common.cancel'), type: 'warning' }
     )
   } catch {
     return

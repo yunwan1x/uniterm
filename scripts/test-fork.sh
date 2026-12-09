@@ -22,6 +22,7 @@ frontend_tests() (
     src/composables/connectionLauncher.test.ts src/composables/tabSnapshot.test.ts \
     src/composables/useFullscreenToolbar.test.ts src/composables/usePanelWrap.test.ts \
     src/composables/useTableColumns.test.ts src/stores/panelStore.test.ts \
+    src/composables/useRdpCredentials.test.ts src/components/CredentialPrompt.test.ts \
     src/stores/settingsStore.test.ts src/services/k8sOwners.test.ts src/services/k8sSecret.test.ts \
     src/services/terminalCommandWrap.test.ts src/components/AIMessage.clipboard.test.ts \
     src/components/DBResultGrid.selection.test.ts src/components/DBQueryEditor.columns.test.ts

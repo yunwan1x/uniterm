@@ -80,16 +80,20 @@ type DesktopPreferences struct {
 }
 
 type ConnectionConfig struct {
-	AndroidPauseOnDisconnect bool                 `json:"androidPauseOnDisconnect,omitempty"`
-	AndroidVideoQuality      *AndroidVideoQuality `json:"androidVideoQuality,omitempty"`
-	AndroidVideoSource       string               `json:"androidVideoSource,omitempty"` // display, front, back (session selection)
-	ID                       string               `json:"id"`
-	Name                     string               `json:"name"`
-	Remark                   string               `json:"remark,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Remark string `json:"remark,omitempty"`
+	// Color is an optional preset key used to tint the tab background so
+	// connections to different environments can be told apart at a glance.
+	// Empty means no tint.
+	Color                    string               `json:"color,omitempty"`
 	Type                     string               `json:"type"`
 	Host                     string               `json:"host"`
 	Port                     int                  `json:"port"`
 	User                     string               `json:"user"`
+	AndroidPauseOnDisconnect bool                 `json:"androidPauseOnDisconnect,omitempty"`
+	AndroidVideoQuality      *AndroidVideoQuality `json:"androidVideoQuality,omitempty"`
+	AndroidVideoSource       string               `json:"androidVideoSource,omitempty"` // display, front, back (session selection)
 	// SSHAlgorithms customizes the negotiated algorithms for SSH-based
 	// sessions. nil keeps the compatible default.
 	SSHAlgorithms *SSHAlgoConfig `json:"sshAlgorithms,omitempty"`
@@ -200,6 +204,12 @@ type ConnectionConfig struct {
 	// When set, the connection goes through local port forwarding:
 	//   127.0.0.1:auto-port → tunnel SSH → target Host:Port
 	TunnelSSHConnID string `json:"tunnelSSHConnId,omitempty"`
+	// Web (embedded browser tab) fields. The target URL lives in
+	// the shared Host field (form label "URL"; optional: empty opens a blank
+	// tab with a manual address bar). WebInsecureTLS skips verification of
+	// self-signed appliance certificates. Proxy egress reuses
+	// TunnelSSHConnID (the shared SSH tunnel field).
+	WebInsecureTLS bool `json:"webInsecureTls,omitempty"`
 	// Proxy: reference to a saved Proxy (see proxy.go). When set, the
 	// first-hop TCP dial goes through this SOCKS5/HTTP proxy instead of
 	// connecting directly.

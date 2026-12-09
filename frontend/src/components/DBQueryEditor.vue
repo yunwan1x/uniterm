@@ -64,7 +64,12 @@
     </div>
     <div v-show="!editorCollapsed" class="editor-resizer" @mousedown="onResizeStart" />
     <div class="editor-bottom">
-      <div v-if="error" class="error-msg">{{ error }}</div>
+      <div v-if="error" class="error-msg" @contextmenu="onErrorContextMenu">
+        <span class="error-msg-text">{{ error }}</span>
+        <button class="error-msg-close" :title="t('common.close')" :aria-label="t('common.close')" @click="error = ''">
+          <X :size="14" />
+        </button>
+      </div>
       <div v-if="scriptResult" class="script-result" :class="{ 'has-error': scriptResult.failedLine }">
         <template v-if="scriptResult.failedLine">
           <div class="script-error-head">{{ t('db.scriptFailedLine', { line: scriptResult.failedLine }) }}</div>
@@ -199,7 +204,7 @@
 
       <div v-if="queryResult && canEditRows && pendingCount > 0" class="save-bar">
         <span class="save-hint">{{ pendingCount }} {{ t('db.unsavedChanges') }}</span>
-        <button class="btn btn-default btn-sm" :disabled="savingRows" @click="onUndoEdits">{{ t('db.undo') }}</button>
+        <button class="btn btn-default btn-sm" :disabled="savingRows" @click="onUndoEdits">{{ t('common.undo') }}</button>
         <button class="btn btn-primary btn-sm" :disabled="savingRows" @click="onSaveEdits">{{ t('common.save') }}</button>
       </div>
 
@@ -298,6 +303,9 @@
         </template>
       </el-dialog>
     </div>
+    <Menu ref="errorCopyMenuRef" v-model:visible="errorCopyMenuVisible">
+      <MenuItem @click="onErrorCopyMenu">{{ t('common.copy') }}</MenuItem>
+    </Menu>
   </div>
 </template>
 
@@ -318,6 +326,7 @@ import { ExecuteQuery, ExecuteStatement, GetTables, GetTableSchema, DBDefaultTab
 import { chat } from '../services/llm'
 import { msg } from '../services/message'
 import { isWebServerMode, pickAndStageLocalFileInBrowser, pickBrowserFiles, readBrowserFileAsText, saveBase64InWebServerMode } from '../services/webSftpBridge'
+import { Clipboard } from '@wailsio/runtime'
 import { loadSqlHistory, pushSqlHistory } from '../composables/useDbSqlHistory'
 import type { QueryResult, ExecResult, ColumnInfo, HistoryEntry } from '../types/database'
 import { ScriptResult } from '../../bindings/github.com/ys-ll/uniterm/backend/database/models'
@@ -346,6 +355,25 @@ const emit = defineEmits<{
 
 const sql = ref('')
 const nlInput = ref('')
+const errorCopyMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const errorCopyMenuVisible = ref(false)
+
+// Right-click on the inline error area offers a copy action for the selected
+// text (the message itself is selectable but has no default context menu).
+function onErrorContextMenu(e: MouseEvent) {
+  if (!window.getSelection()?.toString()) return
+  e.preventDefault()
+  e.stopPropagation()
+  errorCopyMenuRef.value?.openAt(e.clientX, e.clientY)
+}
+
+async function onErrorCopyMenu() {
+  const sel = window.getSelection()?.toString() || ''
+  if (sel) {
+    try { await Clipboard.SetText(sel) } catch { try { await navigator.clipboard.writeText(sel) } catch { /* ignore */ } }
+  }
+  errorCopyMenuVisible.value = false
+}
 const aiGenerating = ref(false)
 const queryResult = shallowRef<QueryResult | null>(null)
 const execResult = ref<ExecResult | null>(null)
@@ -561,7 +589,6 @@ async function onImportCSV() {
     await executeBrowse()
   } catch (e: any) {
     error.value = e?.message || String(e)
-    msg.error(error.value)
   } finally {
     importingCsv.value = false
     emit('operation-busy', false)
@@ -806,7 +833,6 @@ Request: ${input}`,
   } catch (e: any) {
     const message = e?.message || String(e)
     error.value = message
-    msg.error(message)
   } finally {
     aiGenerating.value = false
   }
@@ -1011,8 +1037,8 @@ async function onSaveEdits() {
     emit('cellUpdated')
   } catch (e: any) {
     const m = e?.message || String(e)
+    // Shown inline in the error area already — no extra toast on top.
     error.value = `${t('db.batchRolledBack')}: ${m}`
-    msg.error(error.value)
   } finally {
     savingRows.value = false
     emit('operation-busy', false)
@@ -1114,7 +1140,7 @@ const rootRef = ref<HTMLElement | null>(null)
 // narrow screens (phone or small window) start collapsed. All platforms
 // get the toggle button.
 const editorCollapsed = ref(isNarrowScreen.value)
-const topHeight = ref(isNarrowScreen.value ? 140 : 200)
+const topHeight = ref(isNarrowScreen.value ? 90 : 130)
 let resizeStartY = 0
 let resizeStartHeight = 0
 
@@ -1132,7 +1158,7 @@ function onResizeMove(e: MouseEvent) {
   const dy = e.clientY - resizeStartY
   const el = rootRef.value
   const maxTop = el ? el.clientHeight - 100 : 600
-  topHeight.value = Math.max(100, Math.min(maxTop, resizeStartHeight + dy))
+  topHeight.value = Math.max(60, Math.min(maxTop, resizeStartHeight + dy))
 }
 
 function onResizeEnd() {
@@ -1402,7 +1428,7 @@ function onEditRowCancel() {
 .sql-editor-wrap {
   position: relative;
   flex: 1 1 auto;
-  min-height: 5rem;
+  min-height: 0;
   min-width: 0;
   width: 100%;
   align-self: stretch;
@@ -1508,6 +1534,37 @@ function onEditRowCancel() {
   font-family: var(--font-mono);
   font-size: 0.8125rem;
   flex-shrink: 0;
+  /* Long provider errors must not push the result grid off screen. */
+  max-height: 5.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375rem;
+}
+
+.error-msg-text {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.error-msg-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--error);
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+
+.error-msg-close:hover {
+  background: var(--error-subtle);
+  filter: brightness(1.2);
 }
 .result-info {
   padding: 0.25rem 0;

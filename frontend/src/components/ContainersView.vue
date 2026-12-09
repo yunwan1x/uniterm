@@ -39,7 +39,7 @@
       <el-button size="small" @click="createOpen = true">{{ t('container.create') }}</el-button>
       <el-button size="small" :icon="RefreshCw" @click="store.refresh(tab.id)" />
 
-      <TableColumnPicker :table-key="'ContainersView:filteredContainers'" :columns="[{key: 'container.colName', label: t('container.colName'), required: true}, {key: 'container.colImage', label: t('container.colImage'), required: false}, {key: 'container.colId', label: t('container.colId'), required: false}, {key: 'container.colState', label: t('container.colState'), required: false}, {key: 'container.colPorts', label: t('container.colPorts'), required: false}, {key: 'container.colCreated', label: t('container.colCreated'), required: false}, {key: 'container.colActions', label: t('container.colActions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table0'])" />
+      <TableColumnPicker :table-key="'ContainersView:filteredContainers'" :columns="[{key: 'container.colName', label: t('container.colName'), required: true}, {key: 'container.colImage', label: t('container.colImage'), required: false}, {key: 'container.colId', label: t('container.colId'), required: false}, {key: 'container.colState', label: t('container.colState'), required: false}, {key: 'container.colPorts', label: t('container.colPorts'), required: false}, {key: 'container.colCreated', label: t('container.colCreated'), required: false}, {key: 'container.colActions', label: t('common.actions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table0'])" />
     </div>
 
     <div class="container-table-wrap">
@@ -82,7 +82,7 @@
         <el-table-column v-if="columnIsVisible('ContainersView:filteredContainers', 'container.colCreated')" :label="t('container.colCreated')" :min-width="uiPx(130)" sortable :sort-method="(a, b) => a.createdAt.localeCompare(b.createdAt)" show-overflow-tooltip>
           <template #default="{ row }">{{ row.createdAt }}</template>
         </el-table-column>
-        <el-table-column v-if="columnIsVisible('ContainersView:filteredContainers', 'container.colActions')" :label="t('container.colActions')" :width="uiPx(150)" fixed="right" class-name="k8s-action-cell">
+        <el-table-column v-if="columnIsVisible('ContainersView:filteredContainers', 'container.colActions')" :label="t('common.actions')" :width="uiPx(150)" fixed="right" class-name="k8s-action-cell">
           <template #default="{ row }">
             <button class="btn btn-ghost btn-icon btn-sm" :title="t('container.exec')" :disabled="row.state !== 'running'" @click.stop="openExec(row)">
               <SquareTerminal :size="'0.875rem'" />

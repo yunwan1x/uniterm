@@ -26,6 +26,10 @@
             <TypeFilterMenu ref="filterMenuRef" align="end" v-model="selectedTypeFilter" />
           </template>
         </el-input>
+        <button class="sb-icon-btn" :title="allGroupsExpanded ? t('sidebar.collapseAll') : t('sidebar.expandAll')" @click.stop="setAllGroupsExpanded(!allGroupsExpanded)">
+          <ChevronsDownUp v-if="allGroupsExpanded" :size="'0.9375rem'" />
+          <ChevronsUpDown v-else :size="'0.9375rem'" />
+        </button>
         <button class="sb-icon-btn" :title="t('header.newConnection')" @click.stop="newConnMenuRef?.toggle($event.currentTarget)">
           <Plus :size="'0.9375rem'" />
         </button>
@@ -50,6 +54,7 @@
             <el-icon v-if="favoritesExpanded"><ChevronDown :size="'0.875rem'" /></el-icon>
             <el-icon v-else><ChevronRight :size="'0.875rem'" /></el-icon>
           </span>
+          <span class="group-folder fav"><Star :size="'0.875rem'" /></span>
           <span class="group-name">{{ t('sidebar.favorites') }}</span>
           <span class="group-count">{{ favoriteConns.length }}</span>
         </div>
@@ -74,7 +79,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
             <div class="conn-details">
               <span class="name">{{ conn.name }}</span>
               <span class="conn-meta">
@@ -84,7 +89,7 @@
             <!-- Inside the favorites group the star is hover-only (everything
                  here is favorited; a lit star would be redundant noise) -->
             <button v-if="showHostRowButtons" class="conn-fav-btn lit" :title="t('sidebar.removeFromFavorites')" @click.stop="favoriteStore.toggle(conn.id)"><Star :size="'0.75rem'" /></button>
-            <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('terminal.more')"><MoreHorizontal :size="'0.875rem'" /></button>
+            <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('common.more')"><MoreHorizontal :size="'0.875rem'" /></button>
           </div>
         </template>
       </template>
@@ -112,6 +117,9 @@
             <el-icon v-if="expandedGroups.has('__ungrouped__')"><ChevronDown :size="'0.875rem'" /></el-icon>
             <el-icon v-else><ChevronRight :size="'0.875rem'" /></el-icon>
           </span>
+          <span class="group-folder" :style="{ color: connectionTypeColorOfKind('group') }">
+            <component :is="connectionGroupIcon(expandedGroups.has('__ungrouped__'))" :size="'0.875rem'" />
+          </span>
           <span class="group-name">{{ t('conn.noGroup') }}</span>
           <span v-if="filteredGrouped.ungrouped.length > 0" class="group-count">{{ filteredGrouped.ungrouped.length }}</span>
         </div>
@@ -136,7 +144,7 @@
             @dblclick="onItemDblClick(conn)"
             @contextmenu.prevent="onContextMenu($event, conn)"
           >
-            <span class="conn-icon"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+            <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
             <div class="conn-details">
               <span class="name">{{ conn.name }}</span>
               <span class="conn-meta">
@@ -144,7 +152,7 @@
               </span>
             </div>
             <button v-if="showHostRowButtons" class="conn-fav-btn" :class="{ on: favoriteStore.isFavorite(conn.id) }" :title="favoriteStore.isFavorite(conn.id) ? t('sidebar.removeFromFavorites') : t('sidebar.addToFavorites')" @click.stop="favoriteStore.toggle(conn.id)"><Star :size="'0.75rem'" /></button>
-            <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('terminal.more')"><MoreHorizontal :size="'0.875rem'" /></button>
+            <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('common.more')"><MoreHorizontal :size="'0.875rem'" /></button>
           </div>
         </template>
       </template>
@@ -171,7 +179,7 @@
           @dblclick="onItemDblClick(conn)"
           @contextmenu.prevent="onContextMenu($event, conn)"
         >
-          <span class="conn-icon"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
+          <span class="conn-icon" :style="{ '--conn-color': openPanelConnIds.has(conn.id) ? 'var(--accent)' : connectionTypeColor(conn) }"><component :is="connIcon(conn)" :size="'0.875rem'" /></span>
           <div class="conn-details">
             <span class="name">{{ conn.name }}</span>
             <span class="conn-meta">
@@ -179,7 +187,7 @@
             </span>
           </div>
           <button v-if="showHostRowButtons" class="conn-fav-btn" :class="{ on: favoriteStore.isFavorite(conn.id) }" :title="favoriteStore.isFavorite(conn.id) ? t('sidebar.removeFromFavorites') : t('sidebar.addToFavorites')" @click.stop="favoriteStore.toggle(conn.id)"><Star :size="12" /></button>
-          <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('terminal.more')"><MoreHorizontal :size="'0.875rem'" /></button>
+          <button v-if="showHostRowButtons" class="conn-more-btn" @click.stop="onConnMoreClick($event, conn)" :title="t('common.more')"><MoreHorizontal :size="'0.875rem'" /></button>
         </div>
       </template>
 
@@ -221,6 +229,10 @@
 
     <DockHost :location="uiLayout.effectiveLocation('files')">
       <FileSidebar v-if="uiLayout.isViewActive('files')" />
+    </DockHost>
+
+    <DockHost :location="uiLayout.effectiveLocation('tmux')">
+      <TmuxSessionSidebar v-if="uiLayout.isViewActive('tmux')" />
     </DockHost>
 
     <DockHost :location="uiLayout.effectiveLocation('monitor')">
@@ -365,6 +377,7 @@
       :targets="ctxTargets"
       v-model:visible="menuVisible"
       @connect="onCtxConnect"
+      @connect-web="onCtxConnectWeb"
       @connect-to-workspace="onCtxConnectToWorkspace"
       @create-workspace="onCtxCreateWorkspace"
       @edit="doEdit"
@@ -380,14 +393,23 @@
       v-model:visible="groupMenuVisible"
       @new-group="() => { if (selectedGroup) doNewGroup(selectedGroup.id) }"
       @new-connection="doNewConnInGroup"
+      @sort-group="doSortGroup"
+      @sort-all="doSortAll"
       @rename="doRenameGroup"
       @change-parent="doChangeParentGroup"
       @delete-group="doDeleteGroup"
     />
 
-    <!-- Empty area context menu -->
+    <!-- Empty area context menu: the empty area is the root level, so
+         "sort this directory" sorts the top-level groups (and ungrouped
+         connections) only. -->
     <Menu ref="emptyAreaMenuRef" v-model:visible="emptyAreaMenuVisible">
       <MenuItem @click="doNewGroup()">{{ t('conn.newGroupTitle') }}</MenuItem>
+      <MenuDivider />
+      <MenuSubmenu :label="t('sidebar.sort')">
+        <MenuItem @click="connectionStore.sortRootByName(); closeEmptyAreaMenu()">{{ t('sidebar.sortGroup') }}</MenuItem>
+        <MenuItem @click="connectionStore.sortByName(); closeEmptyAreaMenu()">{{ t('sidebar.sortAll') }}</MenuItem>
+      </MenuSubmenu>
     </Menu>
 
     <DeleteGroupDialog v-model:visible="showDeleteGroupDialog" :group="selectedGroup" @confirm="confirmDeleteGroup" />
@@ -406,8 +428,8 @@
         style="width:100%"
       />
       <template #footer>
-        <el-button @click="showChangeGroupDialog = false">{{ t('conn.cancel') }}</el-button>
-        <el-button type="primary" @click="confirmChangeGroup">{{ t('conn.save') }}</el-button>
+        <el-button @click="showChangeGroupDialog = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" @click="confirmChangeGroup">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
 
@@ -421,7 +443,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, computed, watch, nextTick, provide } from 'vue'
 import { storeToRefs } from 'pinia'
-import { ChevronRight, ChevronDown, Filter, Plus, SquareTerminal, Pencil, MoreHorizontal, Star } from '@lucide/vue'
+import { ChevronRight, ChevronDown, ChevronsDownUp, ChevronsUpDown, Filter, Plus, SquareTerminal, Pencil, MoreHorizontal, Star } from '@lucide/vue'
 import { getShellLabel as getShellLabelBase } from '../utils/shellLabel'
 import { useConnectionStore } from '../stores/connectionStore'
 import { useFavoriteStore } from '../stores/favoriteStore'
@@ -440,6 +462,7 @@ import CommandSendPanel from './CommandSendPanel.vue'
 import NotesPanel from './NotesPanel.vue'
 import AISidebar from './AISidebar.vue'
 import FileSidebar from './FileSidebar.vue'
+import TmuxSessionSidebar from './TmuxSessionSidebar.vue'
 import MonitorOverviewSidebar from './MonitorOverviewSidebar.vue'
 import { useCompanionStore } from '../stores/companionStore'
 import CustomThemeEditor from './CustomThemeEditor.vue'
@@ -447,11 +470,13 @@ import GroupTreeItem from './GroupTreeItem.vue'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import MenuDivider from './MenuDivider.vue'
+import MenuSubmenu from './MenuSubmenu.vue'
 import DockHost from './DockHost.vue'
 import type { ConnectionConfig, ConnectionGroup } from '../types/session'
 import { parseQuickConnect, formatConnSubtitle, matchTypeFilter } from '../utils/quickConnect'
+import { matchesSearchText } from '../utils/pinyinSearch'
 import ConnectionContextMenu from './ConnectionContextMenu.vue'
-import { connectionTypeIcon } from '../utils/connectionTypes'
+import { connectionTypeIcon, connectionTypeColor, connectionTypeColorOfKind, connectionGroupIcon } from '../utils/connectionTypes'
 import { isWorkspaceHostType } from '../composables/createWorkspace'
 import { createEmptyWorkspaceRecord } from '../composables/savedWorkspace'
 import { openWorkspaceNameDialog } from '../composables/workspaceNameDialog'
@@ -622,12 +647,33 @@ async function toggleGroup(groupId: string) {
   await persistCollapsedState()
 }
 
+// Expand all / collapse all: every real group plus the virtual (No Group) one.
+async function setAllGroupsExpanded(open: boolean) {
+  const ids = [...connectionStore.groups.map(g => g.id), '__ungrouped__']
+  expandedGroups.value = open ? new Set(ids) : new Set()
+  collapsedGroupIds.value = open ? new Set() : new Set(ids)
+  favoritesExpanded.value = open
+  await persistCollapsedState()
+}
+
+// True when every collapsible section is open — drives the merged
+// expand/collapse toolbar toggle (icon + title switch on this).
+const allGroupsExpanded = computed(() => {
+  const ids = [...connectionStore.groups.map(g => g.id), '__ungrouped__']
+  if (!ids.every(id => expandedGroups.value.has(id))) return false
+  return favoriteConns.value.length === 0 || favoritesExpanded.value
+})
+
+// ── A–Z sort: one-shot action from the empty-area context menu; it reorders
+// the persisted arrays (via connectionStore.sortByName) and from then on the
+// new order behaves like any manual drag order ──
+
 // ── Multi-select ──
 const selectedIds = ref<Set<string>>(new Set())
 
 // ── Search filter ──
 function filterTreeNode(node: GroupTreeNode, q: string, matchConn: (c: ConnectionConfig) => boolean): GroupTreeNode | null {
-  const groupNameMatch = node.group.name.toLowerCase().includes(q)
+  const groupNameMatch = matchesSearchText(node.group.name, q)
   const filteredConns = groupNameMatch
     ? node.connections.filter(matchConn)
     : node.connections.filter(matchConn)
@@ -666,7 +712,7 @@ const filteredGrouped = computed(() => {
 // favorites list so both sections filter identically.
 function matchesConnFilters(c: ConnectionConfig): boolean {
   const q = searchQuery.value.trim().toLowerCase()
-  const textMatch = !q || c.name.toLowerCase().includes(q) || c.host.toLowerCase().includes(q)
+  const textMatch = !q || matchesSearchText(c.name, q) || c.host.toLowerCase().includes(q)
   return textMatch && matchTypeFilter(c, selectedTypeFilter.value)
 }
 
@@ -1249,6 +1295,12 @@ function onCtxConnect(targets: ConnectionConfig[], kind?: 'file' | 'wsl-file' | 
   }
 }
 
+// Context-menu "built-in browser": forward the ready-made web config through
+// the persist=false entry so SSH-tunneled quick access stays out of the list.
+function onCtxConnectWeb(config: ConnectionConfig) {
+  emit('connectOnly', config)
+}
+
 function onCtxConnectToWorkspace(targets: ConnectionConfig[], workspaceId: string) {
   for (const c of targets) {
     if (c.type !== 'ssh') continue
@@ -1503,6 +1555,18 @@ function onNewConnSelect(cmd: string) {
   onNewConnCommand(cmd)
 }
 
+// ── One-shot sorts (persist as the manual drag order) ──
+function doSortGroup() {
+  const group = selectedGroup.value
+  if (!group) return
+  if (group.id === '__ungrouped__') connectionStore.sortUngroupedByName()
+  else connectionStore.sortGroupByName(group.id)
+}
+
+function doSortAll() {
+  connectionStore.sortByName()
+}
+
 function onNewConnCommand(cmd: string) {
   if (cmd === 'new-connection') {
     // Match quick-connect behavior: when the search box has content, parse it
@@ -1686,7 +1750,8 @@ defineExpose({
 .search-box {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  /* Matches the transfer panel's action-bar spacing (0.125rem). */
+  gap: 0.125rem;
   padding: 0.375rem;
   flex-shrink: 0;
 }
@@ -1718,14 +1783,17 @@ defineExpose({
 .group-header {
   display: flex;
   align-items: center;
-  gap: 0.25rem;
+  /* Same icon→text spacing as connection rows (0.375rem); the folder's
+     -0.125rem margin pulls it back toward the chevron. */
+  gap: 0.375rem;
   padding: 0.375rem;
   user-select: none;
   border-radius: var(--radius-sm);
   transition: background 0.12s ease;
   font-family: var(--font-ui);
+  /* Same size as the connection rows below. */
   font-size: 0.75rem;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
 .group-header:hover {
@@ -1744,6 +1812,20 @@ defineExpose({
 
 .group-name {
   font-weight: 600;
+  /* Tight line box so the text optical center matches the folder icon (see
+     GroupTreeItem for the rationale). */
+  line-height: 1;
+}
+.group-folder {
+  display: inline-flex;
+  align-items: center;
+  color: var(--warning);
+  flex-shrink: 0;
+  margin-left: -0.125rem;
+}
+.sb-icon-btn.on {
+  color: var(--accent);
+  background: var(--accent-subtle);
 }
 
 .group-count {
@@ -1790,7 +1872,10 @@ defineExpose({
 .connection-item.drop-after::after { bottom: -1px; }
 
 .connection-item.indented {
-  padding-left: 1.5rem;
+  /* Glyph column aligns with the folder-icon column one level deeper
+     (42px); the 1.25rem chip centers the 0.875rem glyph, so padding is
+     42 - 3 = 39px. */
+  padding-left: 2.4375rem;
 }
 
 .connection-item:hover {
@@ -1805,9 +1890,11 @@ defineExpose({
   color: var(--accent);
 }
 
-/* Connection has an open session → highlight its icon with the AI-lock amber */
+/* Open session → the icon's chip lights up with the row's hover background;
+   the glyph is set inline in the template (accent) — an inline --conn-color
+   would beat any rule here. */
 .connection-item.has-session .conn-icon {
-  color: var(--warning);
+  background: var(--bg-hover);
 }
 
 .conn-more-btn {
@@ -1872,9 +1959,16 @@ defineExpose({
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1rem;
+  /* Constant-size chip so rows with and without sessions align; invisible
+     (transparent) until a session lights it up. */
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
-  color: var(--text-muted);
+  transition: background 0.12s ease;
+  /* Category color from the connectionTypes registry via --conn-color;
+     --text-muted when the type is unknown. */
+  color: var(--conn-color, var(--text-muted));
 }
 
 .conn-details {
@@ -1883,6 +1977,9 @@ defineExpose({
   flex: 1;
   gap: 0.125rem;
   min-width: 0;
+  /* The icon chip centers its glyph with 3px side padding; pull the text
+     back so glyph→text spacing is the plain 6px gap, same as folders. */
+  margin-left: -0.1875rem;
 }
 
 .name {

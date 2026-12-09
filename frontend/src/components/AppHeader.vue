@@ -12,9 +12,26 @@
       class="mac-traffic-light-gutter"
     ></div>
 
-    <!-- Brand mark anchors the tab strip; the panel toggles share the right side. -->
+    <!-- Brand mark anchors the tab strip; the panel toggles share the right
+         side unless the split layout is picked (sidebar toggle on the left). -->
     <div v-if="showBrandMark" class="brand-mark" role="img" aria-label="uniTerm" title="uniTerm">
       <img src="/favicon.png" alt="" draggable="false" />
+    </div>
+
+    <!-- Split toggle layout: the sidebar toggle sits at the header's left
+         edge (the pre-v2 position); the bottom/right toggles stay on the
+         right. Selected by right-clicking any toggle button. -->
+    <div v-if="togglesSplit" class="panel-toggles panel-toggles-left">
+      <button
+        class="header-btn"
+        @click="emit('toggle-sidebar')"
+        @contextmenu.prevent.stop="openToggleMenu($event)"
+        :title="t('sidebar.locSidebar')"
+        :aria-label="t('sidebar.locSidebar')"
+        :aria-pressed="!!sidebarVisible"
+      >
+        <PanelToggleIcon side="left" :active="!!sidebarVisible" />
+      </button>
     </div>
 
     <!-- Tabs list -->
@@ -55,13 +72,24 @@
           :aria-disabled="status === 'connecting'"
           @click="disconnectMcpSession(tab.id, status)"
         >
-          {{ status === 'connected' || status === 'connecting' ? t('mcp.sessions.disconnect') : t('tab.close') }}
+          {{ status === 'connected' || status === 'connecting' ? t('mcp.sessions.disconnect') : t('common.close') }}
         </MenuItem>
       </MenuSubmenu>
     </Menu>
 
     <div class="panel-toggles">
-      <button class="header-btn" @click="emit('toggle-sidebar')" :title="t('sidebar.locSidebar')" :aria-label="t('sidebar.locSidebar')" :aria-pressed="!!sidebarVisible">
+      <!-- Right-click any toggle to pick the button placement (all right vs
+           split). In split mode the sidebar toggle moves to the header's
+           left edge, above. -->
+      <button
+        v-if="!togglesSplit"
+        class="header-btn"
+        @click="emit('toggle-sidebar')"
+        @contextmenu.prevent.stop="openToggleMenu($event)"
+        :title="t('sidebar.locSidebar')"
+        :aria-label="t('sidebar.locSidebar')"
+        :aria-pressed="!!sidebarVisible"
+      >
         <PanelToggleIcon side="left" :active="!!sidebarVisible" />
       </button>
 
@@ -70,6 +98,7 @@
         v-if="!uiLayout.narrowLayout"
         class="header-btn"
         @click="emit('toggle-bottom-panel')"
+        @contextmenu.prevent.stop="openToggleMenu($event)"
         :title="t('sidebar.locBottom')"
         :aria-label="t('sidebar.locBottom')"
         :aria-pressed="bottomPanelShown"
@@ -83,6 +112,7 @@
         v-if="!uiLayout.narrowLayout"
         class="header-btn"
         @click="emit('toggle-right-panel')"
+        @contextmenu.prevent.stop="openToggleMenu($event)"
         :title="t('sidebar.locRight')"
         :aria-label="t('sidebar.locRight')"
         :aria-pressed="rightPanelShown"
@@ -90,6 +120,20 @@
         <PanelToggleIcon side="right" :active="rightPanelShown" />
       </button>
     </div>
+
+    <!-- Panel toggle placement menu (right-click on any toggle button). -->
+    <Menu ref="toggleMenuRef" v-model:visible="showToggleMenu">
+      <MenuItem
+        iconic
+        :icon="!togglesSplit ? Check : undefined"
+        @click="setToggleLayout('right')"
+      >{{ t('sidebar.togglesAllRight') }}</MenuItem>
+      <MenuItem
+        iconic
+        :icon="togglesSplit ? Check : undefined"
+        @click="setToggleLayout('split')"
+      >{{ t('sidebar.togglesSplit') }}</MenuItem>
+    </Menu>
 
     <!-- Settings button opens a dropdown menu with common settings items -->
     <div class="settings-wrap">
@@ -237,7 +281,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, h } from 'vue'
-import { Menu as MenuIcon } from '@lucide/vue'
+import { Menu as MenuIcon, Check } from '@lucide/vue'
 import { ElMessageBox, ElCheckbox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { useTabStore } from '../stores/tabStore'
@@ -279,6 +323,21 @@ const mcpSessions = computed(() => tabStore.mcpTabs.map(tab => {
 }))
 const settingsStore = useSettingsStore()
 const localStateStore = useLocalStateStore()
+
+// Panel toggle button placement: "right" (default) keeps all toggle buttons
+// on the header's right edge, "split" moves the sidebar toggle to the left
+// edge (the pre-v2 position). Device-local preference, picked via the
+// toggles' context menu.
+const togglesSplit = computed(() => localStateStore.state.panelToggleLayout === 'split')
+const toggleMenuRef = ref<InstanceType<typeof Menu> | null>(null)
+const showToggleMenu = ref(false)
+function openToggleMenu(e: MouseEvent) {
+  showToggleMenu.value = false
+  toggleMenuRef.value?.openAt(e.clientX, e.clientY)
+}
+function setToggleLayout(v: 'right' | 'split') {
+  localStateStore.update({ panelToggleLayout: v })
+}
 // Window frame is fixed at startup (Wails limitation): the OS title bar only
 // appears after a relaunch. Snapshot the choice once the persisted local
 // state has loaded (reads before that would only see the default, since
@@ -587,7 +646,7 @@ async function onClose() {
             }, () => t('app.dontShowAgain'))
           ]),
           t('app.closeTitle'),
-          { confirmButtonText: t('tab.close'), cancelButtonText: t('conn.cancel'), type: 'warning' }
+          { confirmButtonText: t('common.close'), cancelButtonText: t('common.cancel'), type: 'warning' }
         )
       } catch {
         return // user cancelled
@@ -639,9 +698,12 @@ onUnmounted(() => {
 <style scoped>
 .app-header {
   display: flex;
-  align-items: center;
-  height: 2.75rem;
-  padding: 0 0.5rem;
+  /* Content sits flush to the bottom (tight seam to the panels below) and
+     the leftover space goes to the top edge, which needs more air than the
+     bottom. 42px = 8px top + 1.75rem row + 6px bottom. */
+  align-items: flex-end;
+  height: 2.625rem;
+  padding: 0 0.5rem 0.375rem;
   gap: 0.125rem;
   background: var(--bg-titlebar);
   flex-shrink: 0;
@@ -678,6 +740,9 @@ onUnmounted(() => {
   border-radius: 0.375rem;
   position: relative;
   margin-right: 0.25rem;
+  /* The header row is bottom-aligned; the 1.5rem logo box is 0.25rem shorter
+     than the 1.75rem tabs, so lift it 2px to re-center on the tab row. */
+  margin-bottom: 0.125rem;
 }
 
 .brand-mark img {
@@ -702,6 +767,13 @@ onUnmounted(() => {
   gap: 0.125rem;
   flex-shrink: 0;
   margin-left: 0.375rem;
+}
+
+/* Split layout: the left-edge container (sidebar toggle) sits before the
+   tab strip, so the margin goes on its right side instead. */
+.panel-toggles-left {
+  margin-left: 0;
+  margin-right: 0.375rem;
 }
 
 .header-btn {

@@ -80,6 +80,9 @@ export interface TerminalSettings {
   // Ctrl/Cmd + mouse wheel zooms the terminal font. Can be turned off (issue
   // #671) for scroll-sensitive mice; defaults to enabled.
   ctrlWheelZoom?: boolean
+  // Offer to type the connection password when an SSH shell shows a
+  // sudo/su/doas password prompt (always asks first). Defaults to enabled.
+  passwordPromptOffer?: boolean
   maxHistoryLines: number
   smartCompletion: boolean
   suggestionPopup: boolean
@@ -101,6 +104,10 @@ export interface TerminalSettings {
   // Default local directory for files received with ZMODEM sz. Empty keeps
   // the existing behavior of asking for a directory on every transfer.
   zmodemDownloadDir: string
+  // Default local directory for SFTP downloads. When set, downloads save
+  // straight into it without opening the directory picker. Empty keeps the
+  // existing behavior of asking on every transfer.
+  sftpDownloadDir: string
   // Idle timeout for in-terminal ZMODEM (rz/sz) transfers, in seconds.
   // If no protocol activity is observed for this long, the transfer is aborted.
   // Defaults to 20 to preserve historical behavior.
@@ -168,6 +175,17 @@ export interface AIModelConfig {
   // prompt caching / sticky routing per session (issue #1170).
   // Empty/undefined = no such header.
   sessionHeader?: string
+  // Maximum time in seconds for model inference, including waiting for headers.
+  requestTimeoutSeconds?: number
+}
+
+export const DEFAULT_AI_REQUEST_TIMEOUT_SECONDS = 600
+export const MAX_AI_REQUEST_TIMEOUT_SECONDS = 86400
+
+export function normalizeAIRequestTimeoutSeconds(value?: number | null): number {
+  return Number.isInteger(value) && value! >= 1 && value! <= MAX_AI_REQUEST_TIMEOUT_SECONDS
+    ? value!
+    : DEFAULT_AI_REQUEST_TIMEOUT_SECONDS
 }
 
 export const USER_AGENT_PRESETS: { label: string; value: string }[] = [
@@ -179,7 +197,17 @@ export const USER_AGENT_PRESETS: { label: string; value: string }[] = [
   { label: 'ChatGPT Desktop', value: 'ChatGPT-Desktop/1.0' },
 ]
 
+export function normalizeAIRetryCount(value?: number | null): number {
+  return Number.isInteger(value) && value! >= 0 && value! <= 10 ? value! : 5
+}
+
+export function normalizeAIRetryInterval(value?: number | null): number {
+  return Number.isInteger(value) && value! >= 0 && value! <= 3600 ? value! : 2
+}
+
 export interface AISettings {
+  retryCount?: number
+  retryIntervalSeconds?: number
   maxTurns: number
   autoCompact?: boolean
   contextTokenBudget?: number
@@ -230,6 +258,7 @@ export type ShortcutAction =
   | 'toggleCommandSend'  // 切换命令发送面板（no default binding — opt-in）
   | 'resetOutput'        // 清空终端输出：wipe screen + scrollback（no default binding — opt-in）
   | 'clearScrollback'    // 清除滚动缓冲（no default binding — opt-in）
+  | 'interrupt'          // send ETX (0x03) in the terminal via a custom chord (no default binding — opt-in; unset keeps xterm's built-in Ctrl+C interrupt)
 
 // User-facing bindings only use ctrl/shift/alt. On macOS the runtime mirrors
 // every ctrl combo to Cmd (per-action shortcuts register both; the digit
@@ -290,6 +319,7 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   toggleCommandSend: 'shortcut.toggleCommandSend',
   resetOutput: 'shortcut.resetOutput',
   clearScrollback: 'shortcut.clearScrollback',
+  interrupt: 'shortcut.interrupt',
 }
 
 export const DEFAULT_KEYBOARD: KeyboardSettings = {
@@ -452,6 +482,7 @@ export const SIDEBAR_TAB_DEFAULTS: Record<string, boolean> = {
   commandSend: true,
   notes: true,
   ai: true,
+  tmux: true,
 }
 
 // Canonical sidebar tab order shared by the tab-strip context menu and the
@@ -467,6 +498,7 @@ export const SIDEBAR_TAB_ORDER: { key: string; labelKey: string }[] = [
   { key: 'commandSend', labelKey: 'sidebar.commandSend' },
   { key: 'notes', labelKey: 'notes.notesTab' },
   { key: 'ai', labelKey: 'ai.title' },
+  { key: 'tmux', labelKey: 'tmux.title' },
 ]
 
 // Default dock position per sidebar view: "sidebar" (left), "right" (right
@@ -484,6 +516,7 @@ export const PANEL_LOCATION_DEFAULTS: Record<string, 'sidebar' | 'right' | 'bott
   quickCommands: 'bottom',
   commandSend: 'bottom',
   notes: 'bottom',
+  tmux: 'right',
 }
 
 // Monitor sections with their default enabled state. Disabled sections are
@@ -548,6 +581,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     minimumContrast: 4.5,
     sessionLogDir: '',
     zmodemDownloadDir: '',
+    sftpDownloadDir: '',
     zmodemIdleTimeoutSec: 20,
     sessionLogFilename: '%S_%H_%Y%M%D_%h%m.log',
     sessionLogAutoStart: false,

@@ -201,6 +201,18 @@
       @text="onMobileText"
       @special="onMobileSpecial"
     />
+    <CredentialPrompt
+      :visible="credentials.prompt.visible"
+      :title="t('credential.title')"
+      :subtitle="[config?.name, config?.host].filter(Boolean).join(' · ')"
+      :fields="['user', 'password']"
+      :required-fields="['user', 'password']"
+      :initial-user="credentials.prompt.user"
+      :initial-password="credentials.prompt.password"
+      :allow-save="credentials.prompt.allowSave"
+      :busy="credentials.prompt.busy"
+      @resolve="onCredentialResolve"
+    />
   </div>
   </RdpFloatingWindow>
 </template>
@@ -229,6 +241,8 @@ import RdpFilesPanel from './RdpFilesPanel.vue'
 import { useRdpClipboard } from '../rdp/useRdpClipboard'
 import { RdpCapture, type CaptureKind } from '../utils/rdpCapture'
 import { rdpKeyChord } from '../utils/rdpKeys'
+import CredentialPrompt from './CredentialPrompt.vue'
+import type { CredentialResult } from './CredentialPrompt.vue'
 import { useI18n } from '../i18n'
 import type { ConnectionConfig } from '../types/session'
 import { CreateSession, CloseSession, FrontendLog, SetRDPKeyboardCapture } from '../../bindings/github.com/ys-ll/uniterm/app'
@@ -252,13 +266,11 @@ import { useRemoteDesktopPreferences } from '../composables/useRemoteDesktopPref
 import { queueRemoteKeyboardChange, isRdpPasteKey, REMOTE_KEY_COMBOS, REMOTE_KEY_SCANCODES as KEY_SCANCODES } from '../utils/remoteKeyboard'
 import type { NativeRdpKey } from '../utils/remoteKeyboard'
 import { charToScancode } from '../utils/remoteCharInput'
-import { resolveIdentityCredentials } from '../utils/identityCredentials'
-import { useIdentityStore } from '../stores/identityStore'
+import { useRdpCredentials } from '../composables/useRdpCredentials'
 
 const { t } = useI18n()
 const panelStore = usePanelStore()
 const connectionStore = useConnectionStore()
-const identityStore = useIdentityStore()
 
 const props = defineProps<{
   panelId: string
@@ -266,17 +278,13 @@ const props = defineProps<{
   sessionId: string | null
 }>()
 
-// The RDP protocol runs in the webview's WASM client, which reads the
-// credentials straight off the panel config — the backend's identity
-// materialization never reaches it. Resolve an identity reference here
-// (password-type identities only; user override per #959 semantics).
-// The store may not be loaded yet on a fresh window; refresh it lazily.
-identityStore.load()
-const identityCreds = computed(() =>
-  props.config ? resolveIdentityCredentials(props.config, identityStore.identities) : null
-)
-const effectiveUser = computed(() => identityCreds.value?.user ?? props.config?.user ?? '')
-const effectivePassword = computed(() => identityCreds.value?.password ?? props.config?.password ?? '')
+const credentials = useRdpCredentials(() => props.config)
+const { effectiveUser, effectivePassword } = credentials
+
+async function onCredentialResolve(result: CredentialResult | null) {
+  try { await credentials.resolvePrompt(result) }
+  catch (error) { rdpLog(`credentials save failed: ${backendErrorText(error)}`) }
+}
 
 const status = ref<'connecting' | 'connected' | 'disconnected' | 'error'>('connecting')
 // Graphics/network tier. Seed from the saved connection; the status bar
@@ -298,7 +306,7 @@ const errorMessage = ref<string>('')
 const errorHint = computed(() => rdpErrorHintKey(errorMessage.value))
 const container = ref<HTMLDivElement | null>(null)
 const { zoom, scaleMode, remoteScale } = useRemoteDesktopPreferences(() => props.config)
-// Display Control is enabled for adaptive sessions, which can resend a monitor layout.
+// Manual remote scaling is available in adaptive mode, where both size and DPI can follow the viewport.
 const remoteScaleAvailable = computed(() => isAdaptive())
 const effectiveScaleMode = computed({
   get: () => remoteScaleAvailable.value ? scaleMode.value : 'client',
@@ -565,7 +573,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   const sessionID = currentSessionId.value
   const startedAt = performance.now()
   const clientLog = (message: string) => rdpLog(`elapsed=${Math.round(performance.now() - startedAt)}ms ${message}`, generation, sessionID)
-  let stage = 'wasm load'
+  let stage = 'credentials'
   const isCurrent = () => generation === clientGeneration
   status.value = 'connecting'
   errorMessage.value = ''
@@ -573,16 +581,28 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
   framebufferSize.value = null
 
   clearConnectTimer()
-  connectTimer = setTimeout(() => {
-    if (status.value === 'connecting') {
-      clientLog(`connect timeout: stage=${stage}`)
-      errorMessage.value = t('rdp.timeout')
-      status.value = 'error'
-      teardownClient('connect timeout')
-    }
-  }, CONNECT_TIMEOUT)
-
   try {
+    const ready = await credentials.ensure(activeSecurityMode)
+    if (!isCurrent()) return
+    if (!ready) {
+      clientLog('credentials canceled')
+      status.value = 'disconnected'
+      teardownClient('credentials canceled')
+      if (currentSessionId.value) {
+        try { await CloseSession(currentSessionId.value) } catch (_) {}
+      }
+      return
+    }
+    // Time spent entering credentials is not part of the network deadline.
+    stage = 'wasm load'
+    connectTimer = setTimeout(() => {
+      if (status.value === 'connecting') {
+        clientLog(`connect timeout: stage=${stage}`)
+        errorMessage.value = t('rdp.timeout')
+        status.value = 'error'
+        teardownClient('connect timeout')
+      }
+    }, CONNECT_TIMEOUT)
     canvasGeneration.value++
     await nextTick()
     if (canvasEl.value) canvasObserver?.observe(canvasEl.value, { attributes: true, attributeFilter: ['width', 'height'] })
@@ -594,7 +614,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     const { username, domain } = splitDomainUser(effectiveUser.value, props.config)
     const userForm = effectiveUser.value.includes('\\') ? 'domain-qualified' : effectiveUser.value.includes('@') ? 'upn' : 'bare'
     const domainSource = props.config.rdpDomain ? 'explicit' : domain ? 'username-prefix' : 'empty'
-    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${identityCreds.value ? 'identity' : 'connection'} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!effectivePassword.value} adminSession=${!!props.config.rdpAdminSession}`)
+    clientLog(`authentication config: securityMode=${activeSecurityMode} authType=${props.config.authType} credentialSource=${credentials.credentialSource.value} userForm=${userForm} userPresent=${!!username} domainSource=${domainSource} domainPresent=${!!domain} passwordPresent=${!!effectivePassword.value} adminSession=${!!props.config.rdpAdminSession}`)
     const size = desktopSizeOverride ?? resolveDesktopSize()
     lastResizeRequest = desktopSizeOverride ?? null
     lastScaleRequest = null
@@ -653,9 +673,11 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     }
     sessionQuality.value = activeQuality.value
     sessionResolution.value = activeResolution.value
-    // Servers with Display Control resize in place; older servers use the
-    // reconnect fallback when the canvas does not reach the requested size.
-    if (isAdaptive()) builder.extension(new mod.Extension('display_control', true))
+    // The Display Control channel carries adaptive resizes and the desktop
+    // scale (DPI) sync for every resolution mode; servers without it just
+    // drop the scale-only updates (bounded retries below), and the adaptive
+    // fallback keeps its own probe.
+    builder.extension(new mod.Extension('display_control', true))
     builder.setCursorStyleCallback(onCursorStyle)
     builder.setCursorStyleCallbackContext(null)
     clipboard.configure(builder, addExtension, isCurrent)
@@ -722,6 +744,7 @@ async function startClient(proxyUrl: string, desktopSizeOverride?: RdpDesktopSiz
     clearConnectTimer()
     const detail = describeError(e)
     clientLog(`connect failed: stage=${stage} ${detail}`)
+    if (/STATUS_LOGON_FAILURE|STATUS_WRONG_PASSWORD|0xc000006d|0xc000006a/i.test(detail)) credentials.authenticationFailed()
     if (retryRenderer(detail)) return
     if (retryWithSecurityFallback(detail)) return
     errorMessage.value = detail
@@ -768,6 +791,7 @@ function runEnded(reason: string, isError = false) {
 }
 
 function teardownClient(reason = 'teardown', preserveCapture = false) {
+  credentials.cancel()
   if (started || session) rdpLog(`client teardown: reason=${reason} status=${status.value}`)
   canvasDiagnostics?.dispose()
   canvasDiagnostics = null
@@ -1296,6 +1320,9 @@ function onFullscreenEvent(event: Event) {
 // rdpFixedWidth -2: the desktop follows the tab's size. The Display Control
 // channel asks the server to resize its framebuffer; until it takes effect
 // the bitmap is CSS-scaled. Debounced so drag-resizing fires once at rest.
+// The same channel also carries the desktop scale (DPI) sync, which applies
+// to every resolution mode — fixed and fullscreen get a scale-only update
+// that leaves their negotiated size untouched.
 
 let resizeDebounce: ReturnType<typeof setTimeout> | null = null
 let resizeProbeTimer: ReturnType<typeof setTimeout> | null = null
@@ -1392,9 +1419,10 @@ function scheduleScaleSync(scale: number) {
   scaleSyncTimer = setTimeout(() => {
     scaleSyncTimer = null
     if (!session || status.value !== 'connected' || reconnecting) return
-    if (!isAdaptive() || lastScaleRequest !== scale) return
-    if (displayControlUsable === false) return
-    const target = adaptiveDesktopSize()
+    if (lastScaleRequest !== scale || displayControlUsable === false) return
+    // Adaptive rides the scale on the pending viewport target; fixed and
+    // fullscreen keep the current desktop size so the layout is scale-only.
+    const target = isAdaptive() ? adaptiveDesktopSize() : currentDesktopSize()
     if (!target) return
     try {
       rdpLog(`dpi scale retry: target=${target.width}x${target.height} scale=${scale}% attempt=${scaleSyncAttempts}`)
@@ -1402,6 +1430,32 @@ function scheduleScaleSync(scale: number) {
     } catch (error) { rdpLog(`dpi scale retry failed: ${describeError(error)}`) }
     scheduleScaleSync(scale)
   }, SCALE_SYNC_RETRY_MS)
+}
+
+// Fixed resolutions and fullscreen cannot follow the viewport, but the
+// desktop scale (DPI) still syncs: a Monitor Layout PDU carrying the current
+// size unchanged plus the local scale percent makes the remote render its UI
+// at the same physical size as local apps while the resolution stays put.
+// Like the adaptive scale-only send, the request races the Display Control
+// channel's post-connect readiness and a dropped PDU has no observable
+// feedback, so the retries in scheduleScaleSync cover readiness; once the
+// server has applied the scale the redundant sends are no-ops.
+function requestScaleSync() {
+  if (!session || status.value !== 'connected' || reconnecting) return
+  const size = framebufferSize.value && currentDesktopSize()
+  if (!size) return
+  const scale = requestedDesktopScale()
+  if (lastScaleRequest === scale) return
+  lastScaleRequest = scale
+  scaleSyncAttempts = 0
+  try {
+    rdpLog(`dpi scale update: size=${size.width}x${size.height} scale=${scale}%`)
+    session.resize(size.width, size.height, scale)
+  } catch (e) {
+    rdpLog(`dpi scale update failed: ${describeError(e)}`)
+    return
+  }
+  scheduleScaleSync(scale)
 }
 
 function onPixelRatioChange() {
@@ -1465,7 +1519,11 @@ async function reconnectWithSize(width: number, height: number) {
 
 function requestAdaptiveResize() {
   if (!session || status.value !== 'connected' || reconnecting) return
-  if (!isAdaptive() || floating.value) return
+  if (!isAdaptive()) {
+    requestScaleSync()
+    return
+  }
+  if (floating.value) return
   // Before the renderer sizes the canvas it still reports the HTML default
   // (300x150). xrdp needs the real size to recognize a DPI-only update.
   if (props.config?.rdpXrdpScaleCompatibility && !framebufferSize.value) return
@@ -1613,7 +1671,7 @@ function onFramebufferResize() {
   const firstSize = framebufferSize.value === null
   framebufferSize.value = { width: canvas.width, height: canvas.height }
   xrdpScaleRefresh.observe(canvas.width, canvas.height)
-  if (firstSize && isAdaptive() && props.config?.rdpXrdpScaleCompatibility) onContainerResize()
+  if (firstSize && (!isAdaptive() || props.config?.rdpXrdpScaleCompatibility)) onContainerResize()
 }
 
 onMounted(() => {
@@ -1708,6 +1766,7 @@ function disposeDesktop() {
   unbindOwnerEvents()
   clearConnectTimer()
   teardownClient('component unmounted')
+  credentials.dispose()
 }
 
 watch(() => panelStore.getPanel(props.panelId), panel => {

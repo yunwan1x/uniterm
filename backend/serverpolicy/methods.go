@@ -144,6 +144,16 @@ var Methods = map[string]Group{
 	"FirewallSetEnabled":   GroupFirewall,
 	// x11Desktop
 	"X11DesktopConnect": GroupX11Desktop,
+	// webProxy — embedded browser (the "web" connection type). Egress dials
+	// out like SSH (optionally through a hop chain), so it sits in remote.
+	// The loopback listener itself is desktop-only: WebProxyStart refuses
+	// serverMode at the method level.
+	"WebProxyCurrentURL":     GroupRemote,
+	"WebProxyHistory":        GroupRemote,
+	"WebProxyHistoryBack":    GroupRemote,
+	"WebProxyHistoryForward": GroupRemote,
+	"WebProxyStart":          GroupRemote,
+	"WebProxyStop":           GroupRemote,
 	// admin
 	"GetDataDirInfo":   GroupAdmin,
 	"QuitApp":          GroupAdmin,
@@ -295,11 +305,12 @@ var Methods = map[string]Group{
 	"AddColumn":                      GroupRemote,
 	"AddIndex":                       GroupRemote,
 	"CancelAICompaction":             GroupRemote,
+	"CancelAIRequest":                GroupRemote,
 	"CancelChatStream":               GroupRemote,
 	"BeginCopilotSignIn":             GroupRemote,
-	"CompleteCopilotSignIn":           GroupRemote,
-	"DisconnectCopilotAccount":        GroupRemote,
-	"GetCopilotAccounts":              GroupRemote,
+	"CompleteCopilotSignIn":          GroupRemote,
+	"DisconnectCopilotAccount":       GroupRemote,
+	"GetCopilotAccounts":             GroupRemote,
 	"ChatCompletion":                 GroupRemote,
 	"GetChatGPTAccounts":             GroupRemote,
 	"SignInWithChatGPT":              GroupRemote,
@@ -507,6 +518,12 @@ var Methods = map[string]Group{
 	"SyncTestRemote":                 GroupRemote,
 	"SyncUpdateRemotePassword":       GroupRemote,
 	"SyncVerifyPassword":             GroupRemote,
+	"TmuxKillSession":                GroupRemote,
+	"TmuxListKeys":                   GroupRemote,
+	"TmuxListSessions":               GroupRemote,
+	"TmuxNewSession":                 GroupRemote,
+	"TmuxRenameSession":              GroupRemote,
+	"TmuxSendKey":                    GroupRemote,
 	"TestConnection":                 GroupRemote,
 	"TestTunnel":                     GroupRemote,
 	"TranslateText":                  GroupRemote,

@@ -161,7 +161,7 @@
       <div class="od-toolbar">
         <el-input v-model="portSearch" :placeholder="t('monitor.searchPort')" clearable class="od-search" />
         <el-button :icon="RefreshRight" :loading="loadingPorts" @click="fetchPorts">
-          {{ t('monitor.refresh') }}
+          {{ t('common.refresh') }}
         </el-button>
 
         <TableColumnPicker :table-key="'MonitorTabContent:filteredPorts'" :columns="[{key: 'protocol', label: t('monitor.port.protocol'), required: true}, {key: 'localAddr', label: t('monitor.port.localAddr'), required: false}, {key: 'process', label: t('monitor.port.process'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table1'])" />
@@ -179,7 +179,7 @@
       <div class="od-toolbar">
         <el-input v-model="diskSearch" :placeholder="t('monitor.searchDisk')" clearable class="od-search" />
         <el-button :icon="RefreshRight" :loading="loadingDisks" @click="fetchDisks">
-          {{ t('monitor.refresh') }}
+          {{ t('common.refresh') }}
         </el-button>
 
         <TableColumnPicker :table-key="'MonitorTabContent:filteredDisks'" :columns="[{key: 'name', label: t('monitor.disk.name'), required: true}, {key: 'type', label: t('monitor.disk.type'), required: false}, {key: 'mountPoint', label: t('monitor.disk.mountPoint'), required: false}, {key: 'size', label: t('monitor.disk.size'), required: false}, {key: 'used', label: t('monitor.disk.used'), required: false}, {key: 'usage', label: t('monitor.disk.usage'), required: false}, {key: 'media', label: t('monitor.disk.media'), required: false}, {key: 'fsType', label: t('monitor.disk.fstype'), required: false}, {key: 'uuid', label: t('monitor.disk.uuid'), required: false}, {key: 'vendor', label: t('monitor.disk.vendor'), required: false}, {key: 'model', label: t('monitor.disk.model'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table2'])" />
@@ -211,7 +211,7 @@
       <div class="od-toolbar">
         <el-input v-model="netSearch" :placeholder="t('monitor.searchNetwork')" clearable class="od-search" />
         <el-button :icon="RefreshRight" :loading="loadingNetCards" @click="fetchNetCards">
-          {{ t('monitor.refresh') }}
+          {{ t('common.refresh') }}
         </el-button>
 
         <TableColumnPicker :table-key="'MonitorTabContent:filteredNetCards'" :columns="[{key: 'name', label: t('monitor.net.name'), required: true}, {key: 'state', label: t('monitor.net.state'), required: false}, {key: 'mac', label: t('monitor.net.mac'), required: false}, {key: 'speed', label: t('monitor.net.speed'), required: false}, {key: 'type', label: t('monitor.net.type'), required: false}, {key: 'bondMaster', label: t('monitor.net.bond'), required: false}, {key: 'ipAddrs', label: t('monitor.net.ipAddrs'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table3'])" />
@@ -251,10 +251,10 @@
       <div class="od-toolbar">
         <el-input v-model="serviceSearch" :placeholder="t('monitor.searchService')" clearable class="od-search" />
         <el-button :icon="RefreshRight" :loading="loadingServices" @click="fetchServices">
-          {{ t('monitor.refresh') }}
+          {{ t('common.refresh') }}
         </el-button>
 
-        <TableColumnPicker :table-key="'MonitorTabContent:filteredServices'" :columns="[{key: 'name', label: t('monitor.service.name'), required: true}, {key: 'active', label: t('monitor.service.active'), required: false}, {key: 'enabled', label: t('monitor.service.enabled'), required: false}, {key: 'description', label: t('monitor.service.description'), required: false}, {key: 'monitor.service.actions', label: t('monitor.service.actions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table4'])" />
+        <TableColumnPicker :table-key="'MonitorTabContent:filteredServices'" :columns="[{key: 'name', label: t('monitor.service.name'), required: true}, {key: 'active', label: t('monitor.service.active'), required: false}, {key: 'enabled', label: t('monitor.service.enabled'), required: false}, {key: 'description', label: t('monitor.service.description'), required: false}, {key: 'monitor.service.actions', label: t('common.actions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table4'])" />
       </div>
 
       <el-table :ref="bindColumnTable('table4')" :data="filteredServices" size="small" border v-loading="loadingServices" height="calc(100% - 2.25rem)" class="od-table" @row-click="onServiceRowClick">
@@ -268,10 +268,10 @@
           <template #default="{ row }">{{ row.enabled || '-' }}</template>
         </el-table-column>
         <el-table-column v-if="columnIsVisible('MonitorTabContent:filteredServices', 'description')" prop="description" :label="t('monitor.service.description')" :min-width="uiPx(220)" show-overflow-tooltip />
-        <el-table-column v-if="columnIsVisible('MonitorTabContent:filteredServices', 'monitor.service.actions')" :label="t('monitor.service.actions')" :width="uiPx(120)" align="center">
+        <el-table-column v-if="columnIsVisible('MonitorTabContent:filteredServices', 'monitor.service.actions')" :label="t('common.actions')" :width="uiPx(120)" align="center">
           <template #default="{ row }">
             <el-button size="small" @click.stop="onServiceActionMenu(row, $event)">
-              {{ t('monitor.service.actions') }}
+              {{ t('common.actions') }}
             </el-button>
           </template>
         </el-table-column>
@@ -283,7 +283,7 @@
       <div class="od-toolbar">
         <el-input v-model="deviceSearch" :placeholder="t('monitor.searchDevice')" clearable class="od-search" />
         <el-button :icon="RefreshRight" :loading="loadingDevices" @click="fetchDevices">
-          {{ t('monitor.refresh') }}
+          {{ t('common.refresh') }}
         </el-button>
 
         <TableColumnPicker :table-key="'MonitorTabContent:deviceTreeData'" :columns="[{key: 'id', label: t('monitor.device.slot'), required: true}, {key: 'class', label: t('monitor.device.class'), required: false}, {key: 'vendor', label: t('monitor.device.vendor'), required: false}, {key: 'product', label: t('monitor.device.device'), required: false}, {key: 'driver', label: t('monitor.device.driver'), required: false}, {key: 'serial', label: t('monitor.device.serial'), required: false}, {key: 'capacity', label: t('monitor.device.capacity'), required: false}, {key: 'rev', label: t('monitor.device.rev'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table5'])" />
@@ -569,7 +569,7 @@
     </Menu>
 
     <Menu ref="ctxMenuRef" v-model:visible="ctxMenuVisible" v-slot="{ current }">
-      <MenuItem @click="copyContextText(current)">{{ t('terminal.copy') }}</MenuItem>
+      <MenuItem @click="copyContextText(current)">{{ t('common.copy') }}</MenuItem>
     </Menu>
 
     <!-- Send-signal dropdown for the per-row table button. Kept OUTSIDE the
@@ -1476,7 +1476,7 @@ function showContextMenu(e: MouseEvent) {
 function copyContextText(text: unknown) {
   if (typeof text !== 'string' || !text) return
   navigator.clipboard.writeText(text).then(() => {
-    msg.success(t('ai.copied'))
+    msg.success(t('common.copied'))
   }).catch(() => {
     // fallback
     const ta = document.createElement('textarea')
@@ -1485,7 +1485,7 @@ function copyContextText(text: unknown) {
     ta.select()
     document.execCommand('copy')
     document.body.removeChild(ta)
-    msg.success(t('ai.copied'))
+    msg.success(t('common.copied'))
   })
   ctxMenuVisible.value = false
 }
@@ -1894,6 +1894,8 @@ watch(activeTab, (tab) => {
   gap: 0.25rem;
   max-height: 13.75rem;
   overflow-y: auto;
+  /* Keep the right-aligned values clear of the (overlay) scrollbar. */
+  padding-right: 0.5rem;
 }
 .perf-sub-row {
   display: flex;

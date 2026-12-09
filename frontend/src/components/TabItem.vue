@@ -1,9 +1,12 @@
 <template>
   <div
     class="tab-item"
-    :class="{ active: isActive, 'ai-locked': isAILocked }"
+    :class="{ active: isActive, 'ai-locked': isAILocked, 'tab-colored': !!tabTintRgb }"
+    :style="tabTintRgb ? { '--tab-tint-rgb': tabTintRgb } : undefined"
     :data-tab-id="tab.id"
     @click="$emit('activate', tab.id)"
+    @mousedown.middle.prevent
+    @auxclick.middle.prevent="$emit('close', tab.id)"
     @mouseenter="hovered = true"
     @mouseleave="hovered = false"
     draggable="true"
@@ -102,6 +105,20 @@
           {{ tab.locked ? t('tab.unlock') : t('tab.lock') }}
         </MenuItem>
       </MenuSubmenu>
+      <!-- Tab tint: one flyout with a "none" row plus the palette, each row
+           led by a dot in its colour. ✓ marks the current tint. -->
+      <MenuSubmenu v-if="canSetColor" :label="t('conn.tabColor')">
+        <MenuItem iconic @click="setTabColor('')">
+          <span class="menu-color-dot none" />
+          {{ t('conn.colorNone') }}
+          <span v-if="!currentTabColor" class="menu-shortcut">✓</span>
+        </MenuItem>
+        <MenuItem v-for="opt in TAB_COLOR_OPTIONS" :key="opt.key" iconic @click="setTabColor(opt.key)">
+          <span class="menu-color-dot" :style="{ background: `rgb(${opt.rgb})` }" />
+          {{ t(opt.i18nKey) }}
+          <span v-if="currentTabColor === opt.key" class="menu-shortcut">✓</span>
+        </MenuItem>
+      </MenuSubmenu>
 
       <!-- ② 会话文本操作 -->
       <MenuDivider />
@@ -151,7 +168,7 @@
       <!-- ④ 关闭标签操作 -->
       <MenuDivider />
       <MenuItem :class="{ disabled: tab.locked }" :shortcut="menuShortcut('closePanel')" @click="tab.locked ? null : closeTab()">
-        {{ t('tab.close') }}
+        {{ t('common.close') }}
       </MenuItem>
       <MenuItem @click="closeOther">{{ t('tab.closeOther') }}</MenuItem>
       <MenuItem @click="closeRight">{{ t('tab.closeRight') }}</MenuItem>
@@ -178,6 +195,8 @@ import { saveWorkspaceToConnections } from '../composables/savedWorkspace'
 import type { Tab, TerminalTab, SFTPTab, RDPTab, VNCTab, SPICETab, WorkspaceTab } from '../types/workspace'
 import { connectFileMenuKey, fileTransferProto, canOpenSshTerminal, asSshTerminalConfig } from '../utils/fileTransferUtils'
 import { connectionTypeIconOfKind } from '../utils/connectionTypes'
+import { tabColorRgb, TAB_COLOR_OPTIONS } from '../utils/tabColors'
+import { useConnectionStore } from '../stores/connectionStore'
 import { useDuplicateSession } from '../composables/useDuplicateSession'
 import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
@@ -265,6 +284,46 @@ const editing = ref(false)
 const editName = ref('')
 const editInputRef = ref<HTMLInputElement>()
 
+// Optional per-connection tab tint. The colour is stored on the backing
+// panel's config snapshot (set when the connection was opened). For a
+// workspace tab with multiple panels, use the first panel that carries a
+// tint so the whole tab reads as one environment.
+function tabPanelIds(): string[] {
+  const t = props.tab
+  return t.type === 'workspace' ? [...t.panelIds] : 'panelId' in t ? [t.panelId] : []
+}
+
+const tabTintRgb = computed(() => {
+  for (const pid of tabPanelIds()) {
+    const rgb = tabColorRgb(panelStore.getPanel(pid)?.config?.color)
+    if (rgb) return rgb
+  }
+  return null
+})
+
+// Tab context menu → 颜色: change the tint of the tab's backing panel(s).
+// The colour persists on the backing connection when there is one, and the
+// panel snapshots are patched so the tint applies immediately.
+const connectionStore = useConnectionStore()
+const canSetColor = computed(() => tabPanelIds().some(pid => !!panelStore.getPanel(pid)?.config))
+const currentTabColor = computed(() => {
+  for (const pid of tabPanelIds()) {
+    const c = panelStore.getPanel(pid)?.config?.color
+    if (c) return c
+  }
+  return ''
+})
+
+function setTabColor(color: string) {
+  for (const pid of tabPanelIds()) {
+    const cfg = panelStore.getPanel(pid)?.config
+    if (!cfg) continue
+    if (cfg.id) connectionStore.update(cfg.id, { color })
+    panelStore.updatePanelConfig(pid, { color })
+  }
+  closeContextMenu()
+}
+
 const tabIcon = computed(() => {
   const t = props.tab
   // The file browser tab's icon follows the panel's backing config (an SSH
@@ -343,6 +402,13 @@ const isDisconnected = computed(() => {
   // session lookup below would permanently flag it "disconnected" (half-gray
   // tab label). (string compare: TabType's union predates the tools tab.)
   if ((props.tab.type as string) === 'tools') return false
+  // Web (embedded browser) tabs have no backend session; their status is the
+  // panel status maintained by BrowserTabContent — connected immediately when
+  // no SSH tunnel is configured, once the proxy launched otherwise.
+  if ((props.tab.type as string) === 'web') {
+    const p = panelStore.getPanel(props.tab.panelId)
+    return !p || p.status === 'error' || p.status === 'disconnected'
+  }
   // k8s main tab has no session; its connect status comes from the k8s store
   // (grey while connecting / on error).
   if (props.tab.type === 'k8s') {
@@ -377,10 +443,11 @@ const supportsOutputLog = computed(() => {
 })
 
 // Duplicate is supported for tabs backed by a reproducible connection:
-// terminals, file transfer, database (incl. mongodb/redis variants), and k8s.
+// terminals, file transfer, database (incl. mongodb/redis variants), k8s, and
+// web (embedded browser — a fresh panel/tab re-launches the proxy).
 const canDuplicate = computed(() => {
   const type = props.tab.type
-  return type === 'terminal' || type === 'sftp' || type === 'database' || type === 'mongodb' || type === 'redis' || type === 'elasticsearch' || type === 'opensearch' || type === 'k8s'
+  return type === 'terminal' || type === 'sftp' || type === 'database' || type === 'mongodb' || type === 'redis' || type === 'elasticsearch' || type === 'opensearch' || type === 'k8s' || type === 'web'
 })
 
 // Channel clone (issue #983): SSH terminal tabs with a live session — the
@@ -790,6 +857,36 @@ onMounted(async () => {
 .tab-item.active {
   background: var(--bg-active);
   color: var(--text-primary);
+}
+/* Per-connection tab tint. Low alpha over the theme background keeps text
+   legible in both light and dark themes; increasing alpha on hover/active
+   preserves the same state feedback as untinted tabs. Status indicators
+   (notification dot, progress bar, recording dot) are separate elements and
+   remain fully visible. */
+.tab-item.tab-colored {
+  background: rgba(var(--tab-tint-rgb), 0.16);
+}
+.tab-item.tab-colored:hover {
+  background: rgba(var(--tab-tint-rgb), 0.28);
+}
+.tab-item.tab-colored.active {
+  background: rgba(var(--tab-tint-rgb), 0.38);
+}
+/* Colour rows in the tab context menu's tint flyout: a leading dot in the
+   row's colour. Slot content keeps this component's scope id even inside the
+   teleported flyout, so the scoped rule applies. */
+.menu-color-dot {
+  display: inline-block;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  flex-shrink: 0;
+  margin-right: 0.375rem;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+.menu-color-dot.none {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-disabled);
 }
 /* AI-locked tabs are signalled by the tab icon alone: a solid warning-coloured
    icon with a soft glow. No surface tint — low-alpha warning colour over the

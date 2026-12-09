@@ -17,7 +17,7 @@ const names = new Set([
   'clearConnectTimer', 'splitDomainUser', 'requestFallbackReconnect',
   'finishReconnect', 'reconnectWithSize', 'retryWithSecurityFallback',
   'requestAdaptiveResize', 'onFramebufferResize',
-  'adaptiveDesktopSize', 'framebufferZoom', 'requestedDesktopScale', 'sendScaledResize',
+  'adaptiveDesktopSize', 'framebufferZoom', 'requestedDesktopScale', 'sendScaledResize', 'requestScaleSync',
 ])
 const functions = ast.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && names.has(node.name?.text ?? ''),
@@ -62,7 +62,7 @@ function fixture() {
     t: (s: string) => s, canvasGeneration: ref(0), nextTick: vi.fn(async () => {}),
     canvasObserver: null, loadWasm: async () => mod,
     clipboard: { prepare: vi.fn(async () => {}), configure: vi.fn() },
-    browserFilesEnabled: ref(false), identityCreds: ref(null),
+    credentials: { ensure: vi.fn(async () => true), credentialSource: ref('connection'), authenticationFailed: vi.fn() },
     audio: { configure: vi.fn(async () => {}) },
     effectiveUser: ref('test'), effectivePassword: ref(''),
     resolveDesktopSize: () => ({ width: 1280, height: 720 }),
@@ -73,7 +73,7 @@ function fixture() {
     activeResolution: ref('fixed'), zoom: ref(1), localScalePercent: () => 100,
     effectiveScaleMode: ref('client'), remoteScale: ref(null), viewportEl: ref(null), displayPixelRatio: ref(1),
     adaptiveRdpSize, adaptiveSizeRatio, rdpResizeRequests,
-    isAdaptive: () => false, resolveSecurityMode: () => 'nla-prefer',
+    floating: ref(false), isAdaptive: () => false, resolveSecurityMode: () => 'nla-prefer',
     avcFallbackAttempted: false, workerFallbackAttempted: false, canvasFallbackAttempted: false,
     securityFallbackAttempted: false, wasmModule: null,
     toWebSocketURL: (s: string) => s, proxyAuthToken: () => '',
@@ -147,6 +147,38 @@ describe('RDP session lifecycle recovery', () => {
     expect(c.requestedDesktopScale()).toBe(200)
     c.effectiveScaleMode.value = 'client'
     expect(c.adaptiveDesktopSize()).toEqual({ width: 1280, height: 720 })
+  })
+
+  it('waits for the initial framebuffer before syncing a fixed desktop scale', () => {
+    const { c } = fixture()
+    const size = { width: 1920, height: 1080 }
+    const resize = vi.fn()
+    c.session = { resize }
+    c.currentDesktopSize = () => size
+    c.localScalePercent = () => 200
+    c.scheduleScaleSync = vi.fn()
+
+    c.requestAdaptiveResize()
+    expect(resize).not.toHaveBeenCalled()
+    c.framebufferSize.value = size
+    c.requestAdaptiveResize()
+    c.requestAdaptiveResize()
+    expect(resize).toHaveBeenCalledExactlyOnceWith(1920, 1080, 200)
+    expect(c.scheduleScaleSync).toHaveBeenCalledExactlyOnceWith(200)
+  })
+
+  it('waits for RDP credentials before starting the network deadline', async () => {
+    const { c, builderConnect } = fixture()
+    let cancel!: (ready: boolean) => void
+    c.credentials.ensure.mockReturnValue(new Promise<boolean>(resolve => { cancel = resolve }))
+    const pending = c.startClient('ws://test')
+    await vi.advanceTimersByTimeAsync(c.CONNECT_TIMEOUT + 1)
+    expect(c.status.value).toBe('connecting')
+    expect(builderConnect).not.toHaveBeenCalled()
+    cancel(false)
+    await pending
+    expect(c.status.value).toBe('disconnected')
+    expect(c.CloseSession).toHaveBeenCalledWith('old')
   })
 
   it('waits for the initial framebuffer before negotiating xrdp DPI', () => {

@@ -2,7 +2,6 @@ import { ref, reactive, computed } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { useI18n } from '../i18n'
 import { msg } from '../services/message'
-import { stageWindowsFileDrop } from '../services/desktopFileDrop'
 import {
   SftpCopy, SftpMove, SftpRename, SftpRemove, SftpMakeDir, SftpPutContent,
   SftpPut, SftpGet, SftpChmod, SftpSymlink,
@@ -368,12 +367,12 @@ export function useFilePanel(opts: FilePanelOptions) {
 
   function onCopyToClipboard(items: FileItem[]) {
     clipboard.value = { items: items.map(i => i.name), sourceDir: cwd.value, mode: 'copy' }
-    msg.success(t('sftp.copy'))
+    msg.success(t('common.copy'))
   }
 
   function onCutToClipboard(items: FileItem[]) {
     clipboard.value = { items: items.map(i => i.name), sourceDir: cwd.value, mode: 'cut' }
-    msg.success(t('sftp.cut'))
+    msg.success(t('common.cut'))
   }
 
   function onClearClipboard() {
@@ -446,7 +445,7 @@ export function useFilePanel(opts: FilePanelOptions) {
     } else if (failed.length > 0) {
       msg.error(`Copied/Moved ${success}/${items.length}, ${failed.length} failed`)
     } else {
-      msg.success(t('sftp.paste'))
+      msg.success(t('common.paste'))
     }
 
     if (!pasteCancelled) clipboard.value = null
@@ -485,7 +484,7 @@ export function useFilePanel(opts: FilePanelOptions) {
     } else {
       confirmMsg = t('sftp.dialog.deleteConfirmFile', { count: targets.length })
     }
-    const r = await openGeneric({ type: 'message', title: t('sftp.dialog.deleteTitle'), message: confirmMsg })
+    const r = await openGeneric({ type: 'message', title: t('common.delete'), message: confirmMsg })
     if (!r.ok) return
 
     const names = new Set(targets.map(i => i.name))
@@ -637,17 +636,36 @@ export function useFilePanel(opts: FilePanelOptions) {
         }
         return
       }
-      const dir = await OpenDirectoryDialog(...await dialogStartDirs(opts.localCwd?.()))
+      // A configured default download directory skips the picker entirely.
+      // When it is empty, keep the existing picker behavior (seeded with the
+      // last used directory). The default is only a convenience — conflicts
+      // are still resolved with the usual prompt below.
+      const defaultDir = settingsStore.settings.terminal.sftpDownloadDir?.trim()
+      let dir = defaultDir || await OpenDirectoryDialog(...await dialogStartDirs(opts.localCwd?.()))
       if (!dir) return
-      rememberDialogDir(dir)
+      if (!defaultDir) rememberDialogDir(dir)
 
       const fileNames = items.filter(i => i.name !== '..').map(i => i.name)
-      // Conflict check against the selected directory (may differ from cwd).
+      // Conflict check against the target directory (may differ from cwd).
       let targetNames: string[] = []
       try {
         const result = await SftpListLocal(id, dir)
         targetNames = result.files.map(f => f.name)
-      } catch { /* if listing fails, proceed without conflict prompting */ }
+      } catch {
+        // A saved default may have been moved or deleted since it was set.
+        // Fall back to the picker instead of downloading into a dead path.
+        if (!defaultDir) { /* listing failed; proceed without conflict prompting */ }
+        else {
+          const fallback = await OpenDirectoryDialog(...await dialogStartDirs(opts.localCwd?.()))
+          if (!fallback) return
+          dir = fallback
+          rememberDialogDir(fallback)
+          try {
+            const result = await SftpListLocal(id, fallback)
+            targetNames = result.files.map((f: { name: string }) => f.name)
+          } catch { /* proceed without conflict prompting */ }
+        }
+      }
       const clashes = fileNames.filter(n => targetNames.includes(n))
       let action: 'overwrite' | 'rename' | 'cancel' = 'overwrite'
       if (clashes.length > 0) {
@@ -809,36 +827,38 @@ export function useFilePanel(opts: FilePanelOptions) {
 
   // --- Drag-drop upload (native OS paths) -----------------------------------
 
-  function uploadTarget() {
-    return { id: sid(), dir: cwd.value, existing: files.value.map(f => f.name) }
-  }
-
   /** Upload absolute local paths (native drop / file dialog) into cwd. */
-  async function uploadPaths(localPaths: string[], target = uploadTarget()) {
-    const { id, dir } = target
+  async function uploadPaths(localPaths: string[]) {
+    const id = sid()
     if (!id || !localPaths.length) return
     const names = localPaths.map(fp => fp.replace(/\\/g, '/').replace(/\/$/, '').split('/').pop() || 'upload')
-    const action = await conflicts.resolveConflicts(names, target.existing)
+    const action = await conflicts.resolveConflicts(names, files.value.map(f => f.name))
     if (action === 'cancel') return
-    const existing = [...target.existing]
+    const existing = files.value.map(f => f.name)
+    const uploads: Promise<unknown>[] = []
     for (let i = 0; i < localPaths.length; i++) {
       let name = names[i]
       if (action === 'rename' && existing.includes(name)) {
         name = autoRename(name, existing)
       }
       existing.push(name)
-      // false = single file; backend auto-upgrades to recursive for directories
-      await ops.put(id, localPaths[i], joinPath(dir, name), false)
+      // false = single file; backend auto-upgrades to recursive for directories.
+      // Fire-and-forget on purpose: the put promise only covers task
+      // registration — the actual transfers run concurrently in the backend,
+      // bounded by the connection's SftpMaxConcurrency semaphore.
+      uploads.push(ops.put(id, localPaths[i], joinPath(cwd.value, name), false))
     }
-  }
-
-  /** Own Windows HTML drops before Wails tries to resolve a native path. */
-  function uploadDrop(event: DragEvent): boolean {
-    const target = uploadTarget()
-    const staging = stageWindowsFileDrop(event)
-    if (!staging) return false
-    void staging.then(paths => uploadPaths(paths, target)).catch(e => msg.error(String(e)))
-    return true
+    // Registration failures (dead session, unreadable dropped folder, …) never
+    // create a transfer task, so the transfer panel would never show them —
+    // surface them here. A rejected put must not stop the remaining files
+    // from being attempted, hence allSettled rather than awaiting each.
+    const results = await Promise.allSettled(uploads)
+    const failures = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
+    if (failures.length === 1) {
+      msg.error(String(failures[0].reason))
+    } else if (failures.length > 1) {
+      msg.error(`${failures.length} uploads failed to start: ${String(failures[0].reason)}`)
+    }
   }
 
   // --- Bookmarks ---
@@ -866,7 +886,6 @@ export function useFilePanel(opts: FilePanelOptions) {
     onSaveBookmark, onRemoveBookmark,
     // drag-drop upload
     uploadPaths,
-    uploadDrop,
   }
 }
 

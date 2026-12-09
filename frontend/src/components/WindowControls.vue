@@ -9,7 +9,7 @@
         <WinRestore v-if="isMaximised" />
         <WinMaximise v-else />
       </button>
-      <button class="wc-btn win close" @click="$emit('close')" :aria-label="t('window.close')">
+      <button class="wc-btn win close" @click="$emit('close')" :aria-label="t('common.close')">
         <!-- Same glyph as the dialog close keys (WinClose / --win-close-x) -->
         <WinClose />
       </button>

@@ -27,7 +27,7 @@
       <el-button size="small" @click="onPrune">{{ t('container.prune') }}</el-button>
       <el-button size="small" :icon="RefreshCw" @click="store.refresh(tab.id); store.loadImages(tab.id)" />
 
-      <TableColumnPicker :table-key="'ImagesView:filteredImages'" :columns="[{key: 'container.colRepository', label: t('container.colRepository'), required: true}, {key: 'container.colTag', label: t('container.colTag'), required: false}, {key: 'container.colId', label: t('container.colId'), required: false}, {key: 'container.colSize', label: t('container.colSize'), required: false}, {key: 'container.colCreated', label: t('container.colCreated'), required: false}, {key: 'container.colRelated', label: t('container.colRelated'), required: false}, {key: 'container.colActions', label: t('container.colActions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table0'])" />
+      <TableColumnPicker :table-key="'ImagesView:filteredImages'" :columns="[{key: 'container.colRepository', label: t('container.colRepository'), required: true}, {key: 'container.colTag', label: t('container.colTag'), required: false}, {key: 'container.colId', label: t('container.colId'), required: false}, {key: 'container.colSize', label: t('container.colSize'), required: false}, {key: 'container.colCreated', label: t('container.colCreated'), required: false}, {key: 'container.colRelated', label: t('container.colRelated'), required: false}, {key: 'container.colActions', label: t('common.actions'), required: false}]" @change="refreshColumnLayout(columnTableRefs['table0'])" />
     </div>
 
     <div class="container-table-wrap">
@@ -68,7 +68,7 @@
             >{{ relatedCount(row) }}</el-link>
           </template>
         </el-table-column>
-        <el-table-column v-if="columnIsVisible('ImagesView:filteredImages', 'container.colActions')" :label="t('container.colActions')" :width="uiPx(120)" fixed="right" class-name="k8s-action-cell">
+        <el-table-column v-if="columnIsVisible('ImagesView:filteredImages', 'container.colActions')" :label="t('common.actions')" :width="uiPx(120)" fixed="right" class-name="k8s-action-cell">
           <template #default="{ row }">
             <button class="btn btn-ghost btn-icon btn-sm" :title="t('container.create')" @click.stop="onRunImage(row)">
               <Play :size="'0.875rem'" />
@@ -147,7 +147,7 @@
       @start="onTransferStart"
     />
     <Menu ref="copyMenuRef" v-model:visible="copyMenuVisible">
-      <MenuItem @click="onCopyMenu">{{ t('container.copy') }}</MenuItem>
+      <MenuItem @click="onCopyMenu">{{ t('common.copy') }}</MenuItem>
     </Menu>
   </div>
 </template>

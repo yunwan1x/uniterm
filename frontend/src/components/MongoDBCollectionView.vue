@@ -206,8 +206,8 @@
       />
       <div v-if="docEditorError" class="error-msg" style="margin-top:0.5rem">{{ docEditorError }}</div>
       <template #footer>
-        <el-button @click="docDialogVisible = false">{{ t('settings.cancel') }}</el-button>
-        <el-button type="primary" :loading="docSaving" @click="saveDocument">{{ t('redis.save') }}</el-button>
+        <el-button @click="docDialogVisible = false">{{ t('common.cancel') }}</el-button>
+        <el-button type="primary" :loading="docSaving" @click="saveDocument">{{ t('common.save') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -253,7 +253,7 @@ const props = defineProps<{
 // narrow screens (phone or small window) start collapsed. All platforms
 // get the toggle button.
 const editorCollapsed = ref(isNarrowScreen.value)
-const topHeight = ref(isNarrowScreen.value ? 140 : 200)
+const topHeight = ref(isNarrowScreen.value ? 90 : 130)
 let topResizeStartY = 0
 let topResizeStartHeight = 0
 let topResizing = false
@@ -272,7 +272,7 @@ function onTopResizeMove(e: MouseEvent) {
   const el = (e.target as HTMLElement).closest('.mongo-collection-view')
   const maxTop = el ? el.clientHeight - 100 : 400
   const dy = e.clientY - topResizeStartY
-  topHeight.value = Math.max(80, Math.min(maxTop, topResizeStartHeight + dy))
+  topHeight.value = Math.max(60, Math.min(maxTop, topResizeStartHeight + dy))
 }
 function onTopResizeEnd() {
   topResizing = false
