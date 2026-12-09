@@ -144,6 +144,11 @@ var Methods = map[string]Group{
 	"FirewallSetEnabled":   GroupFirewall,
 	// x11Desktop
 	"X11DesktopConnect": GroupX11Desktop,
+	// Password offers use the worker's own sessions and tenant identities.
+	"SessionDismissPasswordPrompt":      GroupRemote,
+	"SessionFillPasswordPrompt":         GroupRemote,
+	"SessionFillPasswordPromptIdentity": GroupRemote,
+
 	// webProxy — embedded browser (the "web" connection type). Egress dials
 	// out like SSH (optionally through a hop chain), so it sits in remote.
 	// The loopback listener itself is desktop-only: WebProxyStart refuses
