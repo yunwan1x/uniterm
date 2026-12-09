@@ -8,11 +8,6 @@ package serverpolicy
 // generated frontend bindings file, and an unclassified method must fail the
 // AST completeness test instead of silently defaulting to "remote".
 //
-// Source inventory: 397 unique exported *App methods: the 388 at base
-// 60dbd999 plus nine added upstream on main (CronNextRuns, EncodeString,
-// FormatJSON, GetTOTPCode, HashString, JsonToYaml, LaunchMstsc, TranslateText,
-// YamlToJson).
-//
 // Regenerate/verify with TestMethodsCoverEveryAppMethod in ast_test.go.
 
 // Group is one operator-policy feature group.
@@ -269,7 +264,12 @@ var Methods = map[string]Group{
 	"SwitchCredentialMode":       GroupTenantStore,
 	"SyncChangePassword":         GroupTenantStore,
 	"UnlockCredentials":          GroupTenantStore,
+
 	// remote
+	// Android sessions use the same policy as other remote desktops.
+	"AndroidPair":                     GroupRemote,
+	"CloseAndroidSessionForReconnect": GroupRemote,
+
 	// Stateless helpers added upstream; they take strings and touch no local state.
 	"CronNextRuns": GroupRemote,
 	"EncodeString": GroupRemote,

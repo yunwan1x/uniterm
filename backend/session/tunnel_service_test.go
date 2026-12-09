@@ -111,12 +111,14 @@ func TestSessionTunnelChain(t *testing.T) {
 }
 
 func TestSessionTunnelChainFailedHopClosesEarlierHops(t *testing.T) {
+	withTempKnownHosts(t)
 	entry, connected := tunnelTestServer(t)
 	exit, _ := tunnelTestServerConfig(t, &ssh.ServerConfig{PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) { return nil, fmt.Errorf("rejected") }})
 	ts := NewTunnelService()
 	defer ts.Shutdown()
-	if _, err := ts.StartChain("session", []ConnectionConfig{entry, exit}, "127.0.0.1", 22, nil); err == nil {
-		t.Fatal("expected failed hop authentication")
+	exitAddr := net.JoinHostPort(exit.Host, strconv.Itoa(exit.Port))
+	if _, err := ts.StartChain("session", []ConnectionConfig{entry, exit}, "127.0.0.1", 22, nil); err == nil || !strings.Contains(err.Error(), "ssh handshake "+exitAddr+":") {
+		t.Fatalf("StartChain error = %v, want handshake failure at %s", err, exitAddr)
 	}
 	server := tunnelTestReceive(t, connected)
 	done := make(chan struct{})

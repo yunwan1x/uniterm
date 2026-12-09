@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import type { Language, Locale } from '../types/settings'
 import { SUPPORTED_LOCALES } from '../types/settings'
+import { forkMessages } from './fork'
 
 import zhCN from './locales/zh-CN.json'
 import zhTW from './locales/zh-TW.json'
@@ -63,7 +64,7 @@ export function setLocale(lang: Language) {
 }
 
 function translate(loc: Locale, key: string, params?: Record<string, string | number>): string {
-  const msg = messages[loc]?.[key] ?? messages['en']?.[key] ?? key
+  const msg = forkMessages[loc][key] ?? messages[loc][key] ?? forkMessages.en[key] ?? messages.en[key] ?? key
   if (!params) return msg
   return msg.replace(/\{(\w+)\}/g, (_, k) => String(params[k] ?? `{${k}}`))
 }

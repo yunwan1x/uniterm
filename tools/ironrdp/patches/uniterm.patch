@@ -6369,3 +6369,101 @@ index a62b3827..c94b1663 100644
              Err(e) => return Err(anyhow::Error::new(e).context("read frame")),
          };
  
+diff --git a/crates/ironrdp-input/src/lib.rs b/crates/ironrdp-input/src/lib.rs
+index 82a037f6..90d5f956 100644
+--- a/crates/ironrdp-input/src/lib.rs
++++ b/crates/ironrdp-input/src/lib.rs
+@@ -148,6 +148,7 @@ pub enum Operation {
+     WheelRotations(WheelRotations),
+     KeyPressed(Scancode),
+     KeyReleased(Scancode),
++    PauseKey { pressed: bool },
+     UnicodeKeyPressed(char),
+     UnicodeKeyReleased(char),
+ }
+@@ -321,6 +322,18 @@ impl Database {
+                         events.push(FastPathInputEvent::KeyboardEvent(flags, scancode.code));
+                     }
+                 }
++                Operation::PauseKey { pressed } => {
++                    if pressed {
++                        // MS-RDPBCGR 2.2.8.1.2.2.1 represents Pause as a four-event sequence.
++                        use KeyboardFlags as Flags;
++                        events.extend([
++                            FastPathInputEvent::KeyboardEvent(Flags::EXTENDED1, 0x1d),
++                            FastPathInputEvent::KeyboardEvent(Flags::empty(), 0x45),
++                            FastPathInputEvent::KeyboardEvent(Flags::EXTENDED1 | Flags::RELEASE, 0x1d),
++                            FastPathInputEvent::KeyboardEvent(Flags::RELEASE, 0x45),
++                        ]);
++                    }
++                }
+                 Operation::UnicodeKeyPressed(character) => {
+                     let was_pressed = !self.unicode_keyboard_state.insert(character);
+ 
+diff --git a/crates/ironrdp-testsuite-core/tests/input/smoke.rs b/crates/ironrdp-testsuite-core/tests/input/smoke.rs
+index 771ef6bc..7d3a7b6b 100644
+--- a/crates/ironrdp-testsuite-core/tests/input/smoke.rs
++++ b/crates/ironrdp-testsuite-core/tests/input/smoke.rs
+@@ -159,3 +159,31 @@ fn smoke_keyboard() {
+         test_impl(ops).map_err(|e| TestCaseError::fail(format!("{e:#}")))?;
+     });
+ }
++
++#[test]
++fn pause_uses_extended1_without_changing_held_keys() {
++    use FastPathInputEvent::KeyboardEvent;
++    use KeyboardFlags as Flags;
++
++    let mut database = Database::new();
++    let right_ctrl = Scancode::from_u16(0xe01d);
++    database.apply([Operation::KeyPressed(right_ctrl)]);
++    let events = database.apply([
++        Operation::PauseKey { pressed: true },
++        Operation::PauseKey { pressed: false },
++    ]);
++
++    assert_eq!(
++        events.as_slice(),
++        &[
++            KeyboardEvent(Flags::EXTENDED1, 0x1d),
++            KeyboardEvent(Flags::empty(), 0x45),
++            KeyboardEvent(Flags::EXTENDED1 | Flags::RELEASE, 0x1d),
++            KeyboardEvent(Flags::RELEASE, 0x45),
++        ]
++    );
++    assert_eq!(
++        database.release_all().as_slice(),
++        &[KeyboardEvent(Flags::EXTENDED | Flags::RELEASE, 0x1d),]
++    );
++}
+diff --git a/crates/ironrdp-web/src/input.rs b/crates/ironrdp-web/src/input.rs
+index c6f1ea7e..0fd24da7 100644
+--- a/crates/ironrdp-web/src/input.rs
++++ b/crates/ironrdp-web/src/input.rs
+@@ -6,6 +6,9 @@ use tracing::warn;
+ #[derive(Clone)]
+ pub(crate) struct DeviceEvent(Operation);
+ 
++// The E1-prefixed Pause code is distinct from the E0-prefixed right Ctrl.
++const PAUSE_SCANCODE: u16 = 0xe11d;
++
+ impl iron_remote_desktop::DeviceEvent for DeviceEvent {
+     fn mouse_button_pressed(button: u8) -> Self {
+         match MouseButton::from_web_button(button) {
+@@ -52,10 +55,16 @@ impl iron_remote_desktop::DeviceEvent for DeviceEvent {
+     }
+ 
+     fn key_pressed(scancode: u16) -> Self {
++        if scancode == PAUSE_SCANCODE {
++            return Self(Operation::PauseKey { pressed: true });
++        }
+         Self(Operation::KeyPressed(Scancode::from_u16(scancode)))
+     }
+ 
+     fn key_released(scancode: u16) -> Self {
++        if scancode == PAUSE_SCANCODE {
++            return Self(Operation::PauseKey { pressed: false });
++        }
+         Self(Operation::KeyReleased(Scancode::from_u16(scancode)))
+     }
+ 

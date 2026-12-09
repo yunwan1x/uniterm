@@ -81,7 +81,7 @@
         <span v-if="lastDurationMs != null" class="result-duration"> · {{ lastDurationMs }}ms</span>
       </div>
 
-      <div v-if="queryResult" ref="resultColumnPickerTarget" class="result-toolbar">
+      <div v-if="queryResult" class="result-toolbar">
         <button v-if="tableName" class="btn btn-default btn-sm" @click="onToggleBrowseControls">
           <ListFilter :size="14" /> {{ t('db.filterSort') }}<span v-if="browseMode && (appliedFilters.length || appliedSorts.length)"> ({{ appliedFilters.length + appliedSorts.length }})</span>
         </button>
@@ -129,6 +129,7 @@
             <MenuItem @click="onExportResults('txt')">TXT</MenuItem>
             <MenuItem @click="onExportResults('json')">JSON</MenuItem>
           </Menu>
+          <TableColumnPicker :table-key="resultColumnKey" :columns="resultColumnOptions" />
         </div>
       </div>
 
@@ -173,12 +174,12 @@
 
       <div v-if="queryResult" class="result-grid">
         <DBResultGrid
-          :column-picker-target="resultColumnPickerTarget"
           ref="resultGridRef"
           :key="`grid-${canEditRows ? 1 : 0}-${queryResult.columns.map(c => c.name).join('|')}`"
           :rows="displayRows"
-          :columns="queryResult.columns"
+          :columns="visibleResultColumns"
           :can-edit="canEditRows"
+          :show-actions="showResultActions"
           :primary-keys="resolvedPrimaryKeys"
           :table-columns="tableColumns"
           :empty-text="t('db.noData')"
@@ -302,7 +303,7 @@
 
 <script setup lang="ts">
 import TableColumnPicker from './TableColumnPicker.vue'
-import { columnIsVisible } from '../composables/useTableColumns'
+import { columnIsVisible, type TableColumnOption } from '../composables/useTableColumns'
 
 import { ref, shallowRef, computed, watch, nextTick, onMounted } from 'vue'
 import { Sparkles, History, FolderOpen, Download, Upload, Plus, ChevronUp, ChevronDown, ListFilter, X } from '@lucide/vue'
@@ -448,6 +449,26 @@ const resolvedPrimaryKeys = computed(() => {
 // Editable whenever the result carries primary keys, browse mode or not
 // (matches the pre-atomic-save behavior; changing LIMIT must not lock the grid).
 const canEditRows = computed(() => resolvedPrimaryKeys.value.length > 0)
+
+const resultColumns = computed(() => (queryResult.value?.columns ?? []).map(column => {
+  const name = column.name.toLowerCase()
+  const meta = props.tableColumns?.find(c => c.name.toLowerCase() === name)
+  return { ...column, title: meta?.isPrimary ? `${column.name} 🔑` : column.name }
+}))
+const resultColumnKey = computed(() => 'db:result:' + JSON.stringify(resultColumns.value.map(column => column.name)))
+const resultColumnOptions = computed(() => {
+  const options: TableColumnOption[] = resultColumns.value.map((column, index) => ({
+    key: column.name,
+    label: column.title,
+    required: index === 0,
+  }))
+  if (canEditRows.value) options.push({ key: 'actions-1', label: t('db.actions') })
+  return options
+})
+const visibleResultColumns = computed(() => resultColumns.value.filter(
+  (column, index) => index === 0 || columnIsVisible(resultColumnKey.value, column.name),
+))
+const showResultActions = computed(() => canEditRows.value && columnIsVisible(resultColumnKey.value, 'actions-1'))
 
 async function onDuplicateRowByRow(row: Record<string, any>) {
   if (!(await startInsertRow())) return
@@ -942,7 +963,6 @@ async function onPageSizeChange(size: number) {
   await executeBrowse()
 }
 
-const resultColumnPickerTarget = ref<HTMLElement | null>(null)
 const resultGridRef = ref<InstanceType<typeof DBResultGrid> | null>(null)
 
 /** Number of unsaved inline cell edits staged in the result grid. */

@@ -1,0 +1,8 @@
+{
+  "remoteDesktop.performance": "성능 통계",
+  "remoteDesktop.sessionRates": "초당 화면 갱신 횟수 및 세션 수신 비트 전송률",
+  "remoteDesktop.videoRates": "초당 렌더링 프레임 수 및 동영상 수신 비트 전송률",
+  "remoteDesktop.showToolbar": "도구 모음 표시",
+  "remoteDesktop.hideToolbar": "도구 모음 숨기기",
+  "remoteDesktop.exitFullscreen": "전체 화면 종료"
+}

@@ -35,10 +35,10 @@ export class RdpClipboardSync {
     this.ready = initiallyReady
   }
 
-  private enqueue(action: () => Promise<void>): Promise<void> {
+  private enqueue<T>(action: () => Promise<T>): Promise<T> {
     const result = this.tail.then(action)
     // A failed read/write/advertise must not poison later retries.
-    this.tail = result.catch(() => {})
+    this.tail = result.then(() => {}, () => {})
     return result
   }
 
@@ -54,28 +54,38 @@ export class RdpClipboardSync {
     this.lastContent = undefined
   }
 
-  sync(force = false, supplied?: string | RdpClipboardContent): Promise<void> {
+  async sync(force = false, supplied?: string | RdpClipboardContent): Promise<void> {
+    await this.synchronize(force, supplied)
+  }
+
+  syncForPaste(supplied?: string | RdpClipboardContent): Promise<boolean> {
+    return this.synchronize(false, supplied)
+  }
+
+  private synchronize(force: boolean, supplied?: string | RdpClipboardContent): Promise<boolean> {
     const revision = this.revision
     return this.enqueue(async () => {
-      if (!this.ready || this.disposed || (!force && revision !== this.revision)) return
+      if (!this.ready || this.disposed || (!force && revision !== this.revision)) return false
       let content: RdpClipboardContent | null = supplied === undefined
         ? await this.bridge.read()
         : typeof supplied === 'string' ? { kind: 'text', text: supplied } : supplied
-      if (this.disposed) return
+      if (this.disposed) return false
       if (revision !== this.revision) {
-        if (!force) return
+        if (!force) return false
         content = { kind: 'text', text: '' }
       }
       // Even an empty initial clipboard must complete the handshake.
       if (!content && force) content = { kind: 'text', text: '' }
-      if (!content) return
-      if (!force && sameContent(this.lastContent, content)) return
+      if (!content) return false
+      if (!force && sameContent(this.lastContent, content)) return true
       // initiate_file_copy requires Ready. Only a text/empty format list
       // drives the client's initial Capabilities + TempDir + FormatList.
       if (force && content.kind === 'files') await this.bridge.publish({ kind: 'text', text: '' })
-      if (this.disposed) return
+      if (this.disposed) return false
       await this.bridge.publish(content)
-      if (!this.disposed && revision === this.revision) this.lastContent = content
+      if (this.disposed || revision !== this.revision) return false
+      this.lastContent = content
+      return true
     })
   }
 

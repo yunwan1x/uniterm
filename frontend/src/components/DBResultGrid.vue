@@ -6,18 +6,12 @@
     @mousedown="onGridMousedown"
     @keydown="onGridKeydown"
   >
-    <Teleport :to="columnPickerTarget || 'body'" :disabled="!columnPickerTarget">
-      <div :class="{ 'db-column-picker-fallback': !columnPickerTarget }">
-    <TableColumnPicker :table-key="'db:result:' + JSON.stringify(columns.map(c => c.name))" :columns="[...(columns).map((col, columnIndex) => ({key: String(col.name), label: colTitle(col) || col.name, required: columnIndex === 0})), ...((canEdit) ? [{key: 'actions-1', label: actionsLabel || t('container.colActions'), required: false}] : [])]" @change="onColumnVisibilityChange" />
-      </div>
-    </Teleport>
     <el-table
-      :key="tableKey"
       ref="tableRef"
       :data="rows"
       border
       size="small"
-      :height="columnPickerTarget ? '100%' : 'calc(100% - 2rem)'"
+      height="100%"
       style="width: 100%"
       class="db-result-table"
       :empty-text="emptyText"
@@ -45,14 +39,14 @@
       </el-table-column>
 
       <el-table-column
-        v-for="{ col, colIdx } in columns.map((col, colIdx) => ({ col, colIdx })).filter(({ col, colIdx }) => colIdx === 0 || columnIsVisible('db:result:' + JSON.stringify(columns.map(c => c.name)), String(col.name)))"
+        v-for="(col, colIdx) in columns"
         :key="col.name"
         :prop="col.name"
         :min-width="uiPx(110)"
         show-overflow-tooltip
       >
         <template #header>
-          <div class="db-col-head" :data-db-col="colIdx">{{ colTitle(col) }}</div>
+          <div class="db-col-head" :data-db-col="colIdx">{{ col.title ?? col.name }}</div>
         </template>
         <template #default="{ row, $index }">
           <div class="db-cell-box" :data-db-r="$index" :data-db-c="colIdx">
@@ -108,7 +102,7 @@
       </el-table-column>
 
       <el-table-column
-        v-if="(canEdit) && columnIsVisible('db:result:' + JSON.stringify(columns.map(c => c.name)), 'actions-1')"
+        v-if="canEdit && showActions"
         :label="actionsLabel"
         :width="uiPx(100)"
         fixed="right"
@@ -193,10 +187,6 @@
 </template>
 
 <script setup lang="ts">
-import TableColumnPicker from './TableColumnPicker.vue'
-import { useTableColumns } from '../composables/useTableColumns'
-const { columnIsVisible, refreshColumnLayout } = useTableColumns()
-
 import { computed, nextTick, onBeforeUnmount, reactive, shallowReactive, shallowRef, ref, watch } from 'vue'
 import { Pencil, Copy, Trash2, Maximize2 } from '@lucide/vue'
 import MenuDivider from './MenuDivider.vue'
@@ -208,13 +198,12 @@ import Menu from './Menu.vue'
 import MenuItem from './MenuItem.vue'
 import DBCellEditorDialog from './DBCellEditorDialog.vue'
 
-
 const { t } = useI18n()
 
-const props = defineProps<{
-  columnPickerTarget?: HTMLElement | null
+const props = withDefaults(defineProps<{
   rows: Record<string, any>[]
-  columns: QueryResultColumn[]
+  columns: (QueryResultColumn & { title?: string })[]
+  showActions?: boolean
   canEdit: boolean
   primaryKeys?: string[]
   tableColumns?: ColumnInfo[]
@@ -223,7 +212,7 @@ const props = defineProps<{
   editLabel?: string
   duplicateLabel?: string
   deleteLabel?: string
-}>()
+}>(), { showActions: true })
 
 const emit = defineEmits<{
   /** A staged, unsaved cell edit changed; payload = number of pending edits. */
@@ -239,8 +228,6 @@ const emit = defineEmits<{
 const tableRef = ref<any>(null)
 const cellInputEl = ref<HTMLInputElement | HTMLInputElement[] | null>(null)
 
-
-const tableKey = computed(() => `edit-${props.canEdit ? 1 : 0}-cols-${props.columns.map(c => c.name).join('|')}`)
 
 // ── 选择模型（Excel 风格多选）──
 // 单击选格、拖动画矩形；行号列点击选整行、拖动选多行；列头点击选整列、
@@ -570,14 +557,6 @@ function openCellMenu(x: number, y: number) {
   cellMenuRef.value?.openAt(x, y)
 }
 
-function onColumnVisibilityChange() {
-  onCellEditCancel()
-  selRanges.value = []
-  activeCell.value = null
-  cellMenuVisible.value = false
-  refreshColumnLayout(tableRef.value)
-}
-
 /** 单元格类名：奇偶行斑马纹 + 选区/主动格高亮（cellClassName 挂在 el-table 的 td 上）。
  *  斑马纹走自定义类而不是 el-table 的 stripe 属性，保证选中高亮可覆盖。
  *  斑马色落在奇数显示行（第 1、3、5…行，rowIndex 从 0 起算）。 */
@@ -611,6 +590,15 @@ function headerCellClassName({ column }: { column: { property?: string } }) {
   }
   return ''
 }
+
+const columnOrder = computed(() => JSON.stringify(props.columns.map(column => column.name)))
+watch([columnOrder, () => props.showActions], () => {
+  if (editingRowIdx.value !== null) onCellEditCancel()
+  onDragEnd()
+  clearSelection()
+  cellMenuVisible.value = false
+  void nextTick(() => tableRef.value?.doLayout())
+}, { flush: 'post' })
 
 /** 选区复制为 TSV（多选区按块拼接），可直接粘贴进 Excel/Numbers 分列。 */
 function copySelectionTsv() {
@@ -685,11 +673,6 @@ function bumpPending() {
 function findMeta(colName: string) {
   const lower = colName.toLowerCase()
   return props.tableColumns?.find(c => c.name === colName || c.name.toLowerCase() === lower)
-}
-function colTitle(col: QueryResultColumn) {
-  const meta = findMeta(col.name)
-  if (meta?.isPrimary) return `${col.name} 🔑`
-  return col.name
 }
 function isNullable(colName: string) {
   return findMeta(colName)?.nullable ?? true
@@ -937,7 +920,6 @@ defineExpose({
 </script>
 
 <style scoped>
-.db-column-picker-fallback { display: flex; justify-content: flex-end; align-items: center; height: 2rem; }
 .db-result-grid {
   flex: 1;
   min-height: 0;

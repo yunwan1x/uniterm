@@ -1,0 +1,8 @@
+{
+  "remoteDesktop.performance": "Статистика",
+  "remoteDesktop.sessionRates": "Обновления экрана в секунду и входящий битрейт сеанса",
+  "remoteDesktop.videoRates": "Кадры в секунду и входящий битрейт видео",
+  "remoteDesktop.showToolbar": "Показать панель инструментов",
+  "remoteDesktop.hideToolbar": "Скрыть панель инструментов",
+  "remoteDesktop.exitFullscreen": "Выйти из полноэкранного режима"
+}

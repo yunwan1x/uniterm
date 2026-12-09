@@ -40,6 +40,23 @@ func TestServerPolicyDefaultsDenyLocalGroups(t *testing.T) {
 	}
 }
 
+func TestServerAndroidBindingsAvailable(t *testing.T) {
+	t.Setenv("UNITERM_SERVER_POLICY", "")
+	t.Setenv("UNITERM_SERVER_POLICY_FILE", "")
+	resetServerPolicy()
+	t.Cleanup(resetServerPolicy)
+
+	filter := appServiceOptions().MethodFilter
+	if filter == nil {
+		t.Fatal("server build must install a MethodFilter")
+	}
+	for _, method := range []string{"AndroidPair", "CloseAndroidSessionForReconnect"} {
+		if !filter(method) {
+			t.Errorf("default method filter rejected %s", method)
+		}
+	}
+}
+
 func TestServerContainerTransportGuard(t *testing.T) {
 	t.Setenv("UNITERM_SERVER_POLICY", "")
 	t.Setenv("UNITERM_SERVER_POLICY_FILE", "")

@@ -17,7 +17,7 @@
       <span class="remote-desktop-toolbar-divider" />
     </template>
     <slot name="displays" />
-    <label class="remote-desktop-toolbar-scale">
+    <slot name="zoom"><label class="remote-desktop-toolbar-scale">
       <RemoteDesktopZoomSelect
         :model-value="zoom"
         class="remote-desktop-toolbar-select"
@@ -27,7 +27,7 @@
         :allow-fit="allowFit"
         @update:model-value="value => { emit('update:zoom', value); focusDesktop() }"
       />
-    </label>
+    </label></slot>
     <slot name="after-zoom" />
     <template v-if="showDotCursor !== undefined">
       <span class="remote-desktop-toolbar-divider" />

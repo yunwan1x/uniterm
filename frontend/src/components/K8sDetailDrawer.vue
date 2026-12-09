@@ -27,8 +27,7 @@
           <div class="detail-section-title">{{ sec.label }}</div>
           <div v-for="f in sec.fields" :key="f.label" class="detail-row">
             <span class="detail-label">{{ f.label }}</span>
-            <span v-if="f.label === 'Owner'" class="detail-value"><K8sOwnerLinks :target="target" :disabled="ownerLoading" @open="owner => $emit('open-owner', owner)" /></span>
-            <div v-else-if="resourceKey === 'ingresses' && f.label === 'Rules'" class="detail-value ingress-detail-table">
+            <div v-if="resourceKey === 'ingresses' && f.label === 'Rules'" class="detail-value ingress-detail-table">
               <table v-if="ingressRoutes.length">
                 <thead><tr><th>Host</th><th>Path</th><th>Path Type</th><th>Backend</th><th>Port</th></tr></thead>
                 <tbody>
@@ -80,6 +79,7 @@
               </div>
               <span v-if="!target?.status?.conditions?.length">—</span>
             </div>
+            <span v-else-if="f.label === 'Owner'" class="detail-value"><K8sOwnerLinks :target="target" :disabled="ownerLoading" @open="owner => $emit('open-owner', owner)" /></span>
             <span v-else class="detail-value">{{ fieldText(f) }}</span>
           </div>
         </div>

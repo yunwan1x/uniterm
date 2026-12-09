@@ -5,7 +5,9 @@ The fullscreen toolbar controls the same visibility state. Closing hides the
 whole panel; expanding/collapsing changes only its compact/full layout.
 
 - Compact strip: modifiers, Esc/Tab and common complete chords.
-- Expanded layout: function, number, letter, punctuation and navigation keys.
+- Expanded layout: 104-key US ANSI keyboard with a navigation cluster and a
+  numeric keypad. The upper legend on numbers and punctuation shows the symbol
+  for a US remote layout. Select either Shift key, then tap the symbol's key.
 - Tap a modifier to apply it once; hold 500 ms to keep it selected for repeated
   virtual chords. Tap again to clear. Each chord is still a balanced remote
   press/release transaction: selected modifiers are never held on the server
@@ -20,8 +22,9 @@ whole panel; expanding/collapsing changes only its compact/full layout.
   outside itself. Narrow displays can horizontally scroll the keys; existing
   mobile system-keyboard controls remain available.
 
-Verification: unit tests cover balanced scancodes, one-shot/locked modifiers,
-full letter coverage and drag bounds. Browser tests use the real Vue keyboard
+Verification: unit tests cover all 104 key mappings, Shift legends,
+one-shot/locked modifiers, balanced scancodes and drag bounds. The IronRDP
+input tests cover the extended Pause sequence. Browser tests use the real Vue keyboard
 and status-button components in an isolated harness: open/close, expansion,
 chords, long press, collapse clearing, dragging, stored positions, disabled
 keys, blur/hidden-session clearing and a 390px viewport. This does not claim a

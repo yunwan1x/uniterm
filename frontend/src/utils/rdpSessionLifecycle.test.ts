@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs'
 import { createContext, runInContext } from 'node:vm'
 import ts from 'typescript'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { qualityExtensions } from './rdpQuality'
+import { adaptiveRdpSize, rdpResizeRequests } from './rdpGeometry'
+import { adaptiveSizeRatio } from './rdpZoom'
+import { XrdpScaleRefresh } from './xrdpScaleRefresh'
 
 // Exercise the component's actual lifecycle functions without mounting its
 // unrelated dialogs/stores/native bindings. No copied implementation is tested.
@@ -13,6 +17,7 @@ const names = new Set([
   'clearConnectTimer', 'splitDomainUser', 'requestFallbackReconnect',
   'finishReconnect', 'reconnectWithSize', 'retryWithSecurityFallback',
   'requestAdaptiveResize', 'onFramebufferResize',
+  'adaptiveDesktopSize', 'framebufferZoom', 'requestedDesktopScale', 'sendScaledResize',
 ])
 const functions = ast.statements.filter((node): node is ts.FunctionDeclaration =>
   ts.isFunctionDeclaration(node) && names.has(node.name?.text ?? ''),
@@ -55,32 +60,32 @@ function fixture() {
     status: ref('connected'), errorMessage: ref(''), framebufferSize: ref(null),
     connectTimer: null, CONNECT_TIMEOUT: 30000, setTimeout, clearTimeout,
     t: (s: string) => s, canvasGeneration: ref(0), nextTick: vi.fn(async () => {}),
-    canvasObserver: null, browserFilesEnabled: ref(false),
-    isWebServerMode: async () => true, loadWasm: async () => mod,
-    identityCreds: ref(null),
+    canvasObserver: null, loadWasm: async () => mod,
+    clipboard: { prepare: vi.fn(async () => {}), configure: vi.fn() },
+    browserFilesEnabled: ref(false), identityCreds: ref(null),
+    audio: { configure: vi.fn(async () => {}) },
     effectiveUser: ref('test'), effectivePassword: ref(''),
     resolveDesktopSize: () => ({ width: 1280, height: 720 }),
-    lastResizeRequest: null, lastScaleRequest: null, scaleSyncAttempts: 0,
+    lastResizeRequest: null, lastScaleRequest: null, reconnectSizeTarget: null, scaleSyncAttempts: 0,
     xrdpScaleRefresh: { observe: vi.fn(), pending: false },
     displayControlUsable: null, clearScaleSync: () => {}, rdpLog: vi.fn(),
     activeQuality: ref('balanced'), activeGraphicsMode: ref('gfx'),
     activeResolution: ref('fixed'), zoom: ref(1), localScalePercent: () => 100,
+    effectiveScaleMode: ref('client'), remoteScale: ref(null), viewportEl: ref(null), displayPixelRatio: ref(1),
+    adaptiveRdpSize, adaptiveSizeRatio, rdpResizeRequests,
     isAdaptive: () => false, resolveSecurityMode: () => 'nla-prefer',
     avcFallbackAttempted: false, workerFallbackAttempted: false, canvasFallbackAttempted: false,
     securityFallbackAttempted: false, wasmModule: null,
-    toWebSocketURL: (s: string) => s, proxyAuthToken: () => '', audioPlayer: null,
-    audioEnabled: ref(true), audioBlocked: ref(false),
-    RdpAudioPlayer: class { setEnabled() {} unlock() {} onStats() {} dispose() {} },
+    toWebSocketURL: (s: string) => s, proxyAuthToken: () => '',
     capture: { enabled: () => false }, sessionGraphicsMode: ref('gfx'),
-    rdpQualityProfile: () => ({ connectionType: 6, performanceFlags: 0 }),
-    qualityExtensions: () => [{ name: 'connection_type', value: 6 }, { name: 'performance_flags', value: 0 }],
+    qualityExtensions,
     sessionQuality: ref('balanced'), sessionResolution: ref('fixed'),
-    onCursorStyle: () => {}, onRemoteClipboard: () => {}, describeError: (e: Error) => e.message,
+    onCursorStyle: () => {}, describeError: (e: Error) => e.message,
     backendErrorText: (e: Error) => e.message, reconnecting: false,
     currentSessionId: ref('old'), CloseSession: vi.fn(async () => {}),
     CreateSession: vi.fn(async () => ({ id: 'new' + (++sessionId), proxyAddr: 'ws://test' })),
     panelStore: { bindSession: vi.fn(), setProxyAddr: vi.fn() }, pendingFallback: false,
-    onContainerResize: vi.fn(), onFocusOut: vi.fn(), stopClipboardPoll: vi.fn(),
+    onContainerResize: vi.fn(), onFocusOut: vi.fn(),
     clearResizeProbe: vi.fn(), pressedMouseButtons: new Set(),
   }
   c.teardownClient = vi.fn(() => {
@@ -102,6 +107,48 @@ async function settle() { for (let i = 0; i < 40; i++) await Promise.resolve() }
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
 describe('RDP session lifecycle recovery', () => {
+  it.each([false, true])('requests remote DPI at native pixel size with xrdp compatibility %s', compatibility => {
+    const { c } = fixture()
+    const desktop = { width: 2560, height: 1440 }
+    const resize = vi.fn()
+    c.props.config.rdpXrdpScaleCompatibility = compatibility
+    c.session = { resize }
+    c.isAdaptive = () => true
+    c.floating = c.mobileKbOpen = ref(false)
+    c.displayPixelRatio.value = 2
+    c.viewportEl.value = { getBoundingClientRect: () => ({ width: 1280, height: 720 }) }
+    c.currentDesktopSize = () => desktop
+    c.framebufferSize.value = desktop
+    c.lastResizeRequest = desktop
+    c.lastScaleRequest = 100
+    c.localScalePercent = () => 200
+    c.scheduleScaleSync = vi.fn()
+    c.xrdpScaleRefresh = new XrdpScaleRefresh(layout => resize(...layout))
+    c.zoom.value = 2
+
+    expect(c.adaptiveDesktopSize()).toEqual({ width: 1280, height: 720 })
+    c.effectiveScaleMode.value = 'remote'
+    c.remoteScale.value = 200
+    expect(c.adaptiveDesktopSize()).toEqual(desktop)
+    c.requestAdaptiveResize()
+    if (compatibility) {
+      c.xrdpScaleRefresh.observe(2558, 1440)
+      c.xrdpScaleRefresh.observe(2560, 1440)
+      expect(resize.mock.calls.map(args => args.slice(0, 3))).toEqual([[2558, 1440, 200], [2560, 1440, 200]])
+      expect(resize.mock.calls.every(args => args.length === 5)).toBe(true)
+    } else {
+      expect(resize).toHaveBeenCalledExactlyOnceWith(2560, 1440, 200)
+    }
+
+    c.remoteScale.value = 150
+    expect(c.adaptiveDesktopSize()).toEqual(desktop)
+    expect(c.requestedDesktopScale()).toBe(150)
+    c.remoteScale.value = null
+    expect(c.requestedDesktopScale()).toBe(200)
+    c.effectiveScaleMode.value = 'client'
+    expect(c.adaptiveDesktopSize()).toEqual({ width: 1280, height: 720 })
+  })
+
   it('waits for the initial framebuffer before negotiating xrdp DPI', () => {
     const { c } = fixture()
     const desktop = { width: 1734, height: 1090 }
@@ -186,6 +233,20 @@ describe('RDP session lifecycle recovery', () => {
     expect(c.errorMessage.value).toBe('RDP canvas context unavailable')
     expect(c.reconnecting).toBe(false)
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not open an obsolete client after async audio setup', async () => {
+    const { c, builderConnect, unmount } = fixture()
+    let finishAudio!: () => void
+    c.audio.configure.mockImplementationOnce(() => new Promise<void>(resolve => { finishAudio = resolve }))
+    const pending = c.startClient('ws://test')
+    await settle()
+    expect(c.audio.configure).toHaveBeenCalledOnce()
+    unmount()
+    finishAudio()
+    await pending
+    expect(c.clipboard.configure).not.toHaveBeenCalled()
+    expect(builderConnect).not.toHaveBeenCalled()
   })
 
   it('still queues a security fallback behind the active reconnect', async () => {

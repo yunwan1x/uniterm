@@ -1,0 +1,8 @@
+{
+  "remoteDesktop.performance": "Hiệu năng",
+  "remoteDesktop.sessionRates": "Số lần cập nhật màn hình mỗi giây và tốc độ bit nhận của phiên",
+  "remoteDesktop.videoRates": "Số khung hình hiển thị mỗi giây và tốc độ bit video nhận được",
+  "remoteDesktop.showToolbar": "Hiện thanh công cụ",
+  "remoteDesktop.hideToolbar": "Ẩn thanh công cụ",
+  "remoteDesktop.exitFullscreen": "Thoát toàn màn hình"
+}

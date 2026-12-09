@@ -155,6 +155,10 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 					DesktopPreferences: &session.DesktopPreferences{ScaleViewport: true, ViewOnly: true, ShowDotCursor: true}},
 				{ID: "defaults", Type: protocol},
 			}}
+			if protocol == "rdp" {
+				data.Connections[0].DesktopPreferences.RdpScaleMode = "remote"
+				data.Connections[0].DesktopPreferences.RdpDesktopScale = 175
+			}
 			if err := s.Save(data); err != nil {
 				t.Fatal(err)
 			}
@@ -171,6 +175,10 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			if remembered.Password != "secret" {
 				t.Fatal("saving display preferences changed the credentials")
 			}
+			if protocol == "rdp" && (remembered.DesktopPreferences.RdpScaleMode != "remote" ||
+				remembered.DesktopPreferences.RdpDesktopScale != 175) {
+				t.Fatalf("remote scale preferences were not restored: %+v", remembered.DesktopPreferences)
+			}
 			if defaults.DesktopPreferences != nil {
 				t.Fatal("preferences leaked into another connection or changed legacy defaults")
 			}
@@ -178,6 +186,8 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			loaded.Connections[0].DesktopPreferences.ScaleViewport = false
 			loaded.Connections[0].DesktopPreferences.ViewOnly = false
 			loaded.Connections[0].DesktopPreferences.ShowDotCursor = false
+			loaded.Connections[0].DesktopPreferences.RdpScaleMode = ""
+			loaded.Connections[0].DesktopPreferences.RdpDesktopScale = 0
 			if err := reader.Save(loaded); err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +197,8 @@ func TestConnectionStoreDesktopPreferences(t *testing.T) {
 			}
 			remembered = loaded.Connections[0]
 			if remembered.DesktopPreferences == nil || remembered.DesktopPreferences.ScaleViewport ||
-				remembered.DesktopPreferences.ViewOnly || remembered.DesktopPreferences.ShowDotCursor {
+				remembered.DesktopPreferences.ViewOnly || remembered.DesktopPreferences.ShowDotCursor ||
+				remembered.DesktopPreferences.RdpScaleMode != "" || remembered.DesktopPreferences.RdpDesktopScale != 0 {
 				t.Fatal("turning display preferences off did not persist")
 			}
 		})

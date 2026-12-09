@@ -1,0 +1,8 @@
+{
+  "remoteDesktop.performance": "Performances",
+  "remoteDesktop.sessionRates": "Mises à jour par seconde et débit reçu de la session",
+  "remoteDesktop.videoRates": "Images affichées par seconde et débit vidéo reçu",
+  "remoteDesktop.showToolbar": "Afficher la barre d’outils",
+  "remoteDesktop.hideToolbar": "Masquer la barre d’outils",
+  "remoteDesktop.exitFullscreen": "Quitter le plein écran"
+}

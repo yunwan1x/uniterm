@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/ys-ll/uniterm/backend/serverpolicy"
 	"github.com/ys-ll/uniterm/backend/session"
 	"github.com/ys-ll/uniterm/backend/store"
 	"golang.org/x/crypto/ssh"
@@ -160,18 +162,23 @@ func TestAppendFileBase64RejectsSymlink(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("creating symlinks may require Windows developer mode")
 	}
-	dir := t.TempDir()
-	target := filepath.Join(dir, "target")
+	tenantHome := t.TempDir()
+	t.Setenv("HOME", tenantHome)
+	target := filepath.Join(t.TempDir(), "target")
 	if err := os.WriteFile(target, []byte("safe"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	link := filepath.Join(dir, "download")
+	link := filepath.Join(tenantHome, "download")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
 
 	err := (&App{}).AppendFileBase64(link, base64.StdEncoding.EncodeToString([]byte("overwrite")), 0)
-	if err == nil || !strings.Contains(err.Error(), "symbolic link") {
+	if serverMode {
+		if !errors.Is(err, serverpolicy.ErrPathDenied) {
+			t.Fatalf("AppendFileBase64 symlink error = %v, want ErrPathDenied", err)
+		}
+	} else if err == nil || !strings.Contains(err.Error(), "symbolic link") {
 		t.Fatalf("AppendFileBase64 symlink error = %v", err)
 	}
 	got, err := os.ReadFile(target)
@@ -182,6 +189,7 @@ func TestAppendFileBase64RejectsSymlink(t *testing.T) {
 		t.Fatalf("symlink target changed to %q", got)
 	}
 }
+
 // Only the entry hop can resolve the exit alias. Only the exit hop can
 // resolve the destination alias. Direct or single-hop dialing cannot pass.
 func sessionChainTestHop(t *testing.T, name, expectedHost, forwardAddr string) int {

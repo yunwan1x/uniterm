@@ -1,0 +1,8 @@
+{
+  "remoteDesktop.performance": "パフォーマンス統計",
+  "remoteDesktop.sessionRates": "毎秒の画面更新回数とセッションの受信ビットレート",
+  "remoteDesktop.videoRates": "毎秒の描画フレーム数と映像の受信ビットレート",
+  "remoteDesktop.showToolbar": "ツールバーを表示",
+  "remoteDesktop.hideToolbar": "ツールバーを隠す",
+  "remoteDesktop.exitFullscreen": "全画面表示を終了"
+}
